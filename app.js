@@ -35,6 +35,20 @@ function randomId(n) {
   return Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
 }
 
+/** Message d'erreur compréhensible pour les erreurs Firebase les plus courantes. */
+function explain(err) {
+  const c = String(err?.code || "");
+  if (c === "auth/operation-not-allowed" || c === "auth/admin-restricted-operation" || c === "auth/configuration-not-found")
+    return "la connexion anonyme n'est pas activée dans Firebase (Authentication → Méthode de connexion → Anonyme).";
+  if (c === "permission-denied" || c.endsWith("/permission-denied"))
+    return "Firebase a refusé l'opération. Vérifiez que les règles de firestore.rules sont publiées et que la connexion anonyme est activée.";
+  if (c === "unavailable" || c === "auth/network-request-failed") return "pas de connexion réseau. Réessayez dans un instant.";
+  return err?.message || String(err);
+}
+
+/** Prénom comparable : sans majuscules, accents ni espaces superflus (« Léo » = « leo »). */
+const sameName = (a) => String(a || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLowerCase();
+
 // ---------- Stockage local (préférences de cet appareil) ----------
 const ls = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -301,7 +315,9 @@ function myDoc() {
 }
 
 export function prune(d, now = new Date()) {
-  const cutoff = iso(addDays(now, -62));
+  // 35 jours d'historique suffisent pour les statistiques du mois et gardent le document
+  // sous la limite de 80 jours fixée par les règles Firestore, même avec beaucoup de jours à venir.
+  const cutoff = iso(addDays(now, -35));
   for (const k of Object.keys(d.days)) { const v = d.days[k]; if (k < cutoff || !v || (!v.aller && !v.retour)) delete d.days[k]; }
   const since = now.getTime() - POST_TTL;
   d.posts = d.posts.filter((p) => p.t > since).slice(-20);
@@ -320,7 +336,7 @@ async function flush() {
   writing = true;
   const { id, data } = pending; pending = null;
   try { await store.saveRider(id, { ...data, updatedAt: Date.now() }); if (isConfigured) banner(null); }
-  catch (e) { banner(`Enregistrement impossible : ${e?.message || e}. Vérifiez votre connexion.`, true); }
+  catch (e) { banner(`Enregistrement impossible : ${explain(e)}`, true); console.error(e); }
   writing = false;
   if (pending) flush();
 }
@@ -461,17 +477,21 @@ $("cfg-form").addEventListener("submit", async (e) => {
 // Mise en place du groupe (une seule fois, par la première personne : elle en devient administratrice)
 $("create-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const st = $("create-status"); st.className = "status"; st.textContent = "Création…";
+  const st = $("create-status"), btn = e.submitter || $("create-form").querySelector("button[type=submit]");
+  const groupName = $("create-name").value.trim().slice(0, 60), myName = $("create-me").value.trim().slice(0, 40);
+  if (!groupName || !myName) { st.className = "status err"; st.textContent = "Indiquez le nom du groupe et votre prénom."; return; }
+  st.className = "status"; st.textContent = "Création…"; btn.disabled = true;
   const newCode = GROUP_CODE;
   try {
     const s = await openStore(newCode);
-    await s.saveGroup({ name: $("create-name").value.trim().slice(0, 60), meet: "", aller: "08:00", retour: "17:45", km: 0, dest: "", route: "", createdAt: Date.now(), admins: [s.uid] });
-    const id = randomId(16), name = $("create-me").value.trim().slice(0, 40);
+    await s.saveGroup({ name: groupName, meet: "", aller: "08:00", retour: "17:45", km: 0, dest: "", route: "", createdAt: Date.now(), admins: [s.uid] });
+    const id = randomId(16), name = myName;
     await s.saveRider(id, { name, days: {}, posts: [], updatedAt: Date.now() });
     ls.set(`velotaf:me:${newCode}`, id); ls.set(`velotaf:name:${newCode}`, name);
     ls.set(`velotaf:firstrun:${newCode}`, "1");
+    btn.disabled = false; st.textContent = "";
     boot();
-  } catch (err) { st.className = "status err"; st.textContent = `Création impossible : ${err?.message || err}`; }
+  } catch (err) { btn.disabled = false; st.className = "status err"; st.textContent = `Création impossible : ${explain(err)}`; console.error(err); }
 });
 // Identité
 function showWho() {
@@ -486,15 +506,28 @@ function showWho() {
   });
   if (!list.children.length) { const e = document.createElement("span"); e.className = "empty"; e.textContent = "Personne dans le groupe pour l'instant. Ajoutez votre prénom."; list.append(e); }
 }
+let joining = false;
 $("who-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const name = $("who-name").value.trim().slice(0, 40); if (!name) return;
+  if (joining) return; // évite un double envoi (double clic) qui créerait deux fois la même personne
+  const st = $("who-status"); st.className = "status"; st.textContent = "";
+  const name = $("who-name").value.trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!name) { st.className = "status err"; st.textContent = "Indiquez votre prénom."; return; }
+  // Prénom déjà présent dans le groupe : on reprend cette personne au lieu de créer un doublon
+  const existing = Object.keys(riders).find((id) => sameName(riders[id].name) === sameName(name));
+  if (existing) {
+    ls.set(`velotaf:me:${code}`, existing); ls.set(`velotaf:name:${code}`, riders[existing].name || name);
+    $("who-name").value = ""; enterMain(existing); return;
+  }
+  joining = true; const btn = $("who-form").querySelector("button"); btn.disabled = true; st.textContent = "Inscription…";
   const id = randomId(16);
   try {
     await store.saveRider(id, { name, days: {}, posts: [], updatedAt: Date.now() });
     ls.set(`velotaf:me:${code}`, id); ls.set(`velotaf:name:${code}`, name);
+    $("who-name").value = ""; st.textContent = "";
     enterMain(id);
-  } catch (err) { $("who-status").className = "status err"; $("who-status").textContent = `Inscription impossible : ${err?.message || err}`; }
+  } catch (err) { st.className = "status err"; st.textContent = `Inscription impossible : ${explain(err)}`; console.error(err); }
+  finally { joining = false; btn.disabled = false; }
 });
 
 function enterMain(id) {
@@ -518,7 +551,7 @@ async function boot() {
 
   banner("Chargement du groupe…");
   try { store = await openStore(code); }
-  catch (err) { banner(`Impossible de joindre la base de données : ${err?.message || err}`, true); return; }
+  catch (err) { banner(`Impossible de joindre la base de données : ${explain(err)}`, true); console.error(err); return; }
 
   const slow = setTimeout(() => { if (!groupLoaded) banner("Le groupe ne répond pas encore. Vérifiez votre connexion.", true); }, 10000);
   const onErr = (err) => { clearTimeout(slow); banner(`Accès refusé ou lien invalide (${err?.code || err?.message || err}).`, true); };

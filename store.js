@@ -10,7 +10,9 @@
 //   onGroup(cb)                -> fonction de désabonnement ; cb(objet | null)
 //   onRiders(cb)               -> fonction de désabonnement ; cb({ id: objet })
 //   getRiders()                -> Promise<{ id: objet }>
-//   saveRider(id, data, opts)  -> Promise ; opts.anonymous : ne pas lier la fiche à cet appareil (reprise de données)
+//   saveRider(id, data, opts)  -> Promise ; opts.owner : appareil propriétaire de la fiche
+//                                 (absent = cet appareil, null = fiche libre, sinon l'uid d'un autre appareil :
+//                                  réservé aux administrateurs). Seul le propriétaire peut modifier une fiche verrouillée.
 
 //
 // Chiffrement : quand openStore reçoit la clé secrète du groupe, tout le contenu (nom du groupe, rendez-vous,
@@ -130,7 +132,8 @@ async function firebaseStore(code) {
     async getRiders() { const snap = await getDocs(ridersRef); const out = {}; snap.forEach((d) => { out[d.id] = d.data(); }); return out; },
     saveRider(id, data, opts = {}) {
       const { uid: _drop, ...rest } = data;
-      return setDoc(doc(ridersRef, id), opts.anonymous ? rest : { ...rest, uid });
+      const owner = "owner" in opts ? opts.owner : uid;
+      return setDoc(doc(ridersRef, id), owner ? { ...rest, uid: owner } : rest);
     },
   };
 }
@@ -162,7 +165,13 @@ function localStore(code) {
     async getRiders() { return { ...read().riders }; },
     async saveRider(id, data, opts = {}) {
       const { uid: _drop, ...rest } = data;
-      const v = read(); v.riders[id] = opts.anonymous ? rest : { ...rest, uid }; write(v);
+      const owner = "owner" in opts ? opts.owner : uid;
+      const v = read(), old = v.riders[id];
+      // Mêmes contrôles que les règles Firestore : fiche verrouillée par un autre appareil, ou attribuée à un autre
+      const admin = !!(v.group && Array.isArray(v.group.admins) && v.group.admins.includes(uid));
+      if (!admin && ((old && old.uid && old.uid !== uid) || (owner && owner !== uid) || (!old && owner !== uid)))
+        throw Object.assign(new Error("fiche verrouillée par un autre appareil"), { code: "permission-denied" });
+      v.riders[id] = owner ? { ...rest, uid: owner } : rest; write(v);
     },
   };
 }

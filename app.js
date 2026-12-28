@@ -455,9 +455,31 @@ function renderAdmins() {
   });
 }
 
+function renderLocks() {
+  const box = $("cfg-locks"); box.replaceChildren();
+  const ids = Object.keys(riders).filter((id) => id !== meId).sort((a, b) => nameOf(a).localeCompare(nameOf(b), "fr"));
+  for (const id of ids) {
+    const r = riders[id], row = document.createElement("div"); row.className = "admin-opt";
+    const s = document.createElement("span"); s.textContent = r.name || "Cycliste";
+    row.append(avatar(r.name), s);
+    if (r.uid) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "ghost small"; b.textContent = "Libérer";
+      b.addEventListener("click", async () => {
+        if (!b.dataset.confirm) { b.dataset.confirm = "1"; b.textContent = "Confirmer ?"; setTimeout(() => { delete b.dataset.confirm; b.textContent = "Libérer"; }, 4000); return; }
+        b.disabled = true; b.textContent = "…";
+        try { await store.saveRider(id, { ...r, updatedAt: Date.now() }, { owner: null }); }
+        catch (err) { b.disabled = false; b.textContent = "Libérer"; $("cfg-status").className = "status err"; $("cfg-status").textContent = `Impossible de libérer : ${explain(err)}`; }
+      });
+      row.append(b);
+    } else { const f = document.createElement("span"); f.className = "hint"; f.textContent = "libre"; row.append(f); }
+    box.append(row);
+  }
+  if (!ids.length) { const e = document.createElement("span"); e.className = "hint"; e.textContent = "Personne d'autre pour l'instant."; box.append(e); }
+}
+
 function openConfig() {
   if (!isAdmin()) return;
-  renderAdmins();
+  renderAdmins(); renderLocks();
   $("cfg-name").value = cfg.name || ""; $("cfg-meet").value = cfg.meet || "";
   $("cfg-aller").value = cfg.aller || "08:00"; $("cfg-retour").value = cfg.retour || "17:45";
   $("cfg-km").value = cfg.km || ""; $("cfg-dest").value = cfg.dest || ""; $("cfg-route").value = cfg.route || "";
@@ -512,11 +534,35 @@ function showWho() {
     const b = document.createElement("button"); b.type = "button"; b.className = "chip";
     const s = document.createElement("span"); s.textContent = riders[id].name || "Cycliste";
     b.append(avatar(riders[id].name), s);
-    b.addEventListener("click", () => { ls.set(`velotaf:me:${code}`, id); ls.set(`velotaf:name:${code}`, riders[id].name || ""); enterMain(id); });
+    if (lockedByOther(id)) {
+      b.disabled = true; b.classList.add("locked"); b.title = "Prénom utilisé sur un autre appareil";
+      const l = document.createElement("span"); l.className = "lock"; l.textContent = "🔒"; l.setAttribute("aria-label", "verrouillé"); b.append(l);
+    } else b.addEventListener("click", () => claim(id));
     list.append(b);
   });
+  if (Object.keys(riders).some(lockedByOther)) {
+    const h = document.createElement("p"); h.className = "hint who-hint";
+    h.textContent = "🔒 Prénom utilisé sur un autre appareil. C'est le vôtre (nouveau téléphone) ? Demandez à un administrateur de le libérer dans « Réglages ».";
+    list.append(h);
+  }
   if (!list.children.length) { const e = document.createElement("span"); e.className = "empty"; e.textContent = "Personne dans le groupe pour l'instant. Ajoutez votre prénom."; list.append(e); }
 }
+/** Fiche verrouillée par un autre appareil que celui-ci. */
+const lockedByOther = (id) => !!(riders[id]?.uid && store && riders[id].uid !== store.uid);
+
+/** Reprend une fiche existante sur cet appareil ; une fiche libre est d'abord verrouillée à son nom. */
+async function claim(id) {
+  const st = $("who-status");
+  if (!riders[id].uid) {
+    st.className = "status"; st.textContent = "Un instant…";
+    try { const r = riders[id]; await store.saveRider(id, { name: r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], updatedAt: Date.now() }); }
+    catch (err) { st.className = "status err"; st.textContent = `Impossible de prendre ce prénom : ${explain(err)}`; console.error(err); return; }
+    st.textContent = "";
+  }
+  ls.set(`velotaf:me:${code}`, id); ls.set(`velotaf:name:${code}`, riders[id]?.name || "");
+  enterMain(id);
+}
+
 let joining = false;
 $("who-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -527,8 +573,8 @@ $("who-form").addEventListener("submit", async (e) => {
   // Prénom déjà présent dans le groupe : on reprend cette personne au lieu de créer un doublon
   const existing = Object.keys(riders).find((id) => sameName(riders[id].name) === sameName(name));
   if (existing) {
-    ls.set(`velotaf:me:${code}`, existing); ls.set(`velotaf:name:${code}`, riders[existing].name || name);
-    $("who-name").value = ""; enterMain(existing); return;
+    if (lockedByOther(existing)) { st.className = "status err"; st.textContent = `« ${riders[existing].name} » est déjà utilisé sur un autre appareil. Si c'est vous, demandez à un administrateur de libérer ce prénom.`; return; }
+    $("who-name").value = ""; claim(existing); return;
   }
   joining = true; const btn = $("who-form").querySelector("button"); btn.disabled = true; st.textContent = "Inscription…";
   const id = randomId(16);
@@ -588,13 +634,13 @@ async function createProtectedGroup(s, groupName, myName) {
   for (const [id, r] of Object.entries(oldRiders)) {
     const mine = r.uid && r.uid === s.uid;
     if (mine) meIdNew = id;
-    await s.saveRider(id, { name: mine ? myName : r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], updatedAt: now }, { anonymous: !mine });
+    await s.saveRider(id, { name: mine ? myName : r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], updatedAt: now }, { owner: r.uid || null });
   }
   if (!meIdNew) { meIdNew = randomId(16); await s.saveRider(meIdNew, { name: myName, days: {}, posts: [], updatedAt: now }); }
 
   if (old) {
     // Vide l'ancien emplacement : plus de prénoms, de trajets ni d'annonces lisibles sans code
-    for (const id of Object.keys(oldRiders)) await legacy.saveRider(id, { name: "—", days: {}, posts: [], updatedAt: now }, { anonymous: true });
+    for (const id of Object.keys(oldRiders)) await legacy.saveRider(id, { name: "—", days: {}, posts: [], updatedAt: now }, { owner: null });
     await legacy.saveGroup({ ...base, name: "Groupe déplacé", createdAt: old.createdAt || now, admins: old.admins });
   }
   return meIdNew;
@@ -658,9 +704,15 @@ async function boot() {
     clearTimeout(slow);
     reseal();
     if (isConfigured) banner(null); else demoBanner();
+    if (meId && lockedByOther(meId)) {
+      // Mon prénom a été libéré puis repris sur un autre appareil
+      clearTimeout(timer); pending = null; ls.del(`velotaf:me:${code}`); meId = null; showWho();
+      $("who-status").className = "status err"; $("who-status").textContent = "Votre prénom est maintenant utilisé sur un autre appareil. Choisissez ou ajoutez votre prénom.";
+      return;
+    }
     if (meId) { render(); return; }
     const saved = ls.get(`velotaf:me:${code}`);
-    if (saved && riders[saved]) enterMain(saved);
+    if (saved && riders[saved] && !lockedByOther(saved)) { if (!riders[saved].uid) claim(saved); else enterMain(saved); }
     else if (!$("view-who").hidden) showWho();
     else showWho();
   };
@@ -681,6 +733,7 @@ async function boot() {
     ridersLoaded = true;
     riders = pending ? { ...r, [pending.id]: { ...(r[pending.id] || {}), ...pending.data } } : r;
     if (!$("view-who").hidden && groupLoaded) showWho();
+    if (!$("config-panel").hidden && groupLoaded && isAdmin()) renderLocks();
     ready();
   }, onErr));
 }
@@ -694,7 +747,7 @@ function reseal() {
   for (const [id, r] of Object.entries(riders)) {
     if (!r._clear || resealed.has(id) || id === pending?.id) continue;
     resealed.add(id);
-    jobs.push(store.saveRider(id, r, { anonymous: r.uid !== store.uid }));
+    jobs.push(store.saveRider(id, r, { owner: r.uid || null }));
   }
   Promise.all(jobs).catch((err) => console.warn("Rechiffrement incomplet", err));
 }

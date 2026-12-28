@@ -174,3 +174,11 @@ button.cell:hover { border-color: var(--lane); }
 footer { color: var(--muted); font-size: .8rem; text-align: center; }
 footer a { color: inherit; }
 @media (prefers-reduced-motion: no-preference) { .tog, .cell, .chip { transition: background-color .15s, border-color .15s; } }
+
+/* Prénoms verrouillés */
+.pick .chip.locked { opacity: .55; cursor: not-allowed; }
+.pick .chip.locked:hover { background: var(--soft); color: inherit; }
+.chip .lock { font-size: .8rem; }
+.who-hint { flex-basis: 100%; margin: 4px 0 0; }
+#cfg-locks .admin-opt { display: flex; }
+#cfg-locks .admin-opt .ghost, #cfg-locks .admin-opt .hint { margin-left: auto; }

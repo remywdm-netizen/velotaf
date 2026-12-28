@@ -47,8 +47,19 @@ service cloud.firestore {
     }
 
     function validRider(d) {
-      return (!('uid' in d) || d.uid == request.auth.uid)
-        && (sealed(d, ['v', 'enc', 'uid'], 60000) || clearRider(d));
+      return sealed(d, ['v', 'enc', 'uid'], 60000) || clearRider(d);
+    }
+
+    // Administrateur du groupe (liste `admins` du document du groupe).
+    function isGroupAdmin(code) {
+      return request.auth.uid in get(/databases/$(database)/documents/groups/$(code)).data.get('admins', []);
+    }
+
+    // Verrouillage des prénoms : une fiche porte l'uid de l'appareil qui l'a choisie (champ `uid`).
+    // Chacun ne peut verrouiller une fiche qu'à son propre nom ; un administrateur peut libérer une fiche
+    // (l'enregistrer sans uid) ou garder son propriétaire lors d'une reprise de données.
+    function ownerOk(d, code) {
+      return ('uid' in d && d.uid == request.auth.uid) || isGroupAdmin(code);
     }
 
     function clearRider(d) {
@@ -74,10 +85,21 @@ service cloud.firestore {
 
       match /riders/{riderId} {
         allow read: if signedIn() && validCode(code);
-        allow create, update: if signedIn() && validCode(code)
+        // Création : la nouvelle fiche est verrouillée sur l'appareil qui la crée.
+        allow create: if signedIn() && validCode(code)
           && riderId.matches('^[A-Za-z0-9]{8,40}$')
           && exists(/databases/$(database)/documents/groups/$(code))
-          && validRider(request.resource.data);
+          && validRider(request.resource.data)
+          && ownerOk(request.resource.data, code);
+        // Modification : fiche libre (elle se verrouille alors sur cet appareil), ou fiche de cet appareil,
+        // ou administrateur.
+        allow update: if signedIn() && validCode(code)
+          && validRider(request.resource.data)
+          && (
+            (!('uid' in resource.data) && request.resource.data.get('uid', '') == request.auth.uid)
+            || (resource.data.get('uid', '') == request.auth.uid && request.resource.data.get('uid', '') == request.auth.uid)
+            || isGroupAdmin(code)
+          );
         allow delete: if false;
       }
     }

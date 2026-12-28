@@ -132,7 +132,7 @@ Pour ne garder qu'un groupe, la console Firebase permet de supprimer à la main 
 - Le droit d'administrateur est lié à l'appareil et au navigateur. Si l'administrateur change de téléphone,
   un autre administrateur doit lui redonner le droit. S'il n'y en a pas d'autre, modifiez le champ `admins`
   du groupe dans la console Firebase (Firestore → `groups` → le groupe).
-- Si quelqu'un change de téléphone, il lui suffit de rouvrir le lien d'invitation (ou d'entrer le code) et de
-  choisir son prénom dans la liste.
-- Une personne du groupe peut choisir le prénom d'une autre et modifier ses trajets : le groupe repose sur la
-  confiance entre collègues.
+- **Chaque prénom est verrouillé sur le téléphone qui l'a choisi** : personne d'autre ne peut modifier ses trajets
+  (les règles Firebase le vérifient). Sur un autre appareil, le prénom apparaît avec un cadenas 🔒.
+- Si quelqu'un change de téléphone (ou vide son navigateur), un administrateur ouvre **Réglages → Prénoms
+  verrouillés → Libérer** ; la personne rouvre le lien d'invitation et reprend son prénom, avec ses trajets.

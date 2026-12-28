@@ -1,9 +1,9 @@
 rules_version = '2';
 
 // Règles de sécurité Firestore pour Vélotaf.
-// Principe : chaque groupe vit sous /groups/{code}, où {code} est un identifiant
-// aléatoire de 10 caractères ou plus, présent dans le lien partagé.
-// Sans le code, impossible de lister ni de lire un groupe.
+// Principe : chaque groupe vit sous /groups/{code}. {code} est calculé dans le navigateur à partir
+// du code d'accès du groupe (PBKDF2-SHA-256) : il n'est écrit nulle part dans le site.
+// Sans lui, impossible de lister ni de lire un groupe.
 // Chaque appareil est connecté de façon anonyme (Firebase Authentication → Anonyme) :
 // seuls les appareils listés dans `admins` peuvent modifier les réglages du groupe.
 service cloud.firestore {
@@ -44,7 +44,7 @@ service cloud.firestore {
     }
 
     match /groups/{code} {
-      allow get: if validCode(code);
+      allow get: if signedIn() && validCode(code);
       allow list: if false;
       // Création : l'appareil qui crée le groupe en devient l'administrateur.
       allow create: if signedIn() && validCode(code) && validGroup(request.resource.data)
@@ -53,11 +53,12 @@ service cloud.firestore {
       // (Un groupe créé avant l'ajout des administrateurs reste modifiable par tous jusqu'au premier enregistrement.)
       allow update: if signedIn() && validCode(code) && validGroup(request.resource.data)
         && request.auth.uid in resource.data.get('admins', [request.auth.uid])
-        && request.auth.uid in request.resource.data.admins;
+        && request.auth.uid in request.resource.data.admins
+        && (!('createdAt' in resource.data) || request.resource.data.get('createdAt', 0) == resource.data.createdAt);
       allow delete: if false;
 
       match /riders/{riderId} {
-        allow read: if validCode(code);
+        allow read: if signedIn() && validCode(code);
         allow create, update: if signedIn() && validCode(code)
           && riderId.matches('^[A-Za-z0-9]{8,40}$')
           && exists(/databases/$(database)/documents/groups/$(code))

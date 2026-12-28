@@ -9,7 +9,8 @@
 //   saveGroup(data)            -> Promise
 //   onGroup(cb)                -> fonction de désabonnement ; cb(objet | null)
 //   onRiders(cb)               -> fonction de désabonnement ; cb({ id: objet })
-//   saveRider(id, data)        -> Promise
+//   getRiders()                -> Promise<{ id: objet }>
+//   saveRider(id, data, opts)  -> Promise ; opts.anonymous : ne pas lier la fiche à cet appareil (reprise de données)
 
 import { FIREBASE_CONFIG } from "./firebase-config.js";
 
@@ -47,7 +48,7 @@ function initFirebase() {
 
 async function firebaseStore(code) {
   const { fs, fsMod, uid } = await initFirebase();
-  const { doc, collection, getDoc, setDoc, onSnapshot } = fsMod;
+  const { doc, collection, getDoc, getDocs, setDoc, onSnapshot } = fsMod;
   const groupRef = doc(fs, "groups", code);
   const ridersRef = collection(fs, "groups", code, "riders");
 
@@ -64,7 +65,11 @@ async function firebaseStore(code) {
         cb(out);
       }, onErr);
     },
-    saveRider(id, data) { return setDoc(doc(ridersRef, id), { ...data, uid }); },
+    async getRiders() { const snap = await getDocs(ridersRef); const out = {}; snap.forEach((d) => { out[d.id] = d.data(); }); return out; },
+    saveRider(id, data, opts = {}) {
+      const { uid: _drop, ...rest } = data;
+      return setDoc(doc(ridersRef, id), opts.anonymous ? rest : { ...rest, uid });
+    },
   };
 }
 
@@ -92,6 +97,10 @@ function localStore(code) {
     },
     onGroup(cb) { groupCbs.add(cb); queueMicrotask(() => cb(read().group)); return () => groupCbs.delete(cb); },
     onRiders(cb) { riderCbs.add(cb); queueMicrotask(() => cb({ ...read().riders })); return () => riderCbs.delete(cb); },
-    async saveRider(id, data) { const v = read(); v.riders[id] = { ...data, uid }; write(v); },
+    async getRiders() { return { ...read().riders }; },
+    async saveRider(id, data, opts = {}) {
+      const { uid: _drop, ...rest } = data;
+      const v = read(); v.riders[id] = opts.anonymous ? rest : { ...rest, uid }; write(v);
+    },
   };
 }

@@ -1,5 +1,5 @@
 import { openStore, isConfigured } from "./store.js";
-import { GROUP_CODE } from "./groupe.js";
+import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js";
 
 const $ = (id) => document.getElementById(id);
 const DAYS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
@@ -74,8 +74,9 @@ const fromIso = (s) => { const [y, m, d] = s.split("-").map(Number); return new 
 let groupLoaded = false, ridersLoaded = false;
 
 function show(view) {
-  for (const v of ["view-home", "view-who", "view-main"]) $(v).hidden = v !== view;
-  $("facts").hidden = view === "view-home";
+  for (const v of ["view-lock", "view-home", "view-who", "view-main"]) $(v).hidden = v !== view;
+  $("facts").hidden = view === "view-home" || view === "view-lock";
+  $("btn-logout").hidden = view === "view-home" || view === "view-lock";
   $("btn-config").hidden = view !== "view-main" || !isAdmin();
 }
 
@@ -425,9 +426,13 @@ $("post-form").addEventListener("submit", (e) => { e.preventDefault(); post($("p
 $("quick").addEventListener("click", (e) => { const b = e.target.closest("button[data-msg]"); if (b) post(b.dataset.msg, b.dataset.alert); });
 
 $("btn-copy").addEventListener("click", async () => {
-  const link = $("share-link").textContent;
+  const link = inviteLink();
   try { await navigator.clipboard.writeText(link); $("btn-copy").textContent = "Copié"; }
-  catch { const r = document.createRange(); r.selectNodeContents($("share-link")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $("btn-copy").textContent = "Sélectionné"; }
+  catch {
+    // Presse-papiers refusé : on affiche le lien complet pour qu'il puisse être copié à la main
+    $("share-link").textContent = link;
+    const r = document.createRange(); r.selectNodeContents($("share-link")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $("btn-copy").textContent = "Sélectionné";
+  }
   setTimeout(() => { $("btn-copy").textContent = "Copier"; }, 1800);
 });
 $("btn-switch").addEventListener("click", () => { clearTimeout(timer); flush(); ls.del(`velotaf:me:${code}`); meId = null; showWho(); });
@@ -479,19 +484,25 @@ $("create-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const st = $("create-status"), btn = e.submitter || $("create-form").querySelector("button[type=submit]");
   const groupName = $("create-name").value.trim().slice(0, 60), myName = $("create-me").value.trim().slice(0, 40);
-  if (!groupName || !myName) { st.className = "status err"; st.textContent = "Indiquez le nom du groupe et votre prénom."; return; }
+  const pass = $("create-pass").value, pass2 = $("create-pass2").value;
+  const fail = (msg) => { st.className = "status err"; st.textContent = msg; };
+  if (!groupName || !myName) return fail("Indiquez le nom du groupe et votre prénom.");
+  if (pass.trim().length < MIN_PASS_LENGTH) return fail(`Le code d'accès doit faire au moins ${MIN_PASS_LENGTH} caractères.`);
+  if (pass !== pass2) return fail("Les deux codes d'accès ne sont pas identiques.");
+  if (sameName(pass) === sameName(groupName)) return fail("Le code d'accès ne doit pas être le nom du groupe.");
   st.className = "status"; st.textContent = "Création…"; btn.disabled = true;
-  const newCode = GROUP_CODE;
   try {
+    const newCode = await deriveKey(pass);
     const s = await openStore(newCode);
-    await s.saveGroup({ name: groupName, meet: "", aller: "08:00", retour: "17:45", km: 0, dest: "", route: "", createdAt: Date.now(), admins: [s.uid] });
-    const id = randomId(16), name = myName;
-    await s.saveRider(id, { name, days: {}, posts: [], updatedAt: Date.now() });
-    ls.set(`velotaf:me:${newCode}`, id); ls.set(`velotaf:name:${newCode}`, name);
+    if (await s.getGroup()) { btn.disabled = false; return fail("Un groupe utilise déjà ce code d'accès. Entrez-le dans « J'ai déjà le code d'accès »."); }
+    const meIdNew = await createProtectedGroup(s, groupName, myName);
+    ls.set("velotaf:key", newCode);
+    ls.set(`velotaf:me:${newCode}`, meIdNew); ls.set(`velotaf:name:${newCode}`, myName);
     ls.set(`velotaf:firstrun:${newCode}`, "1");
+    $("create-pass").value = $("create-pass2").value = "";
     btn.disabled = false; st.textContent = "";
     boot();
-  } catch (err) { btn.disabled = false; st.className = "status err"; st.textContent = `Création impossible : ${explain(err)}`; console.error(err); }
+  } catch (err) { btn.disabled = false; fail(`Création impossible : ${explain(err)}`); console.error(err); }
 });
 // Identité
 function showWho() {
@@ -533,11 +544,83 @@ $("who-form").addEventListener("submit", async (e) => {
 function enterMain(id) {
   meId = id;
   $("me-name").textContent = riders[id]?.name || ls.get(`velotaf:name:${code}`) || "";
-  $("share-link").textContent = `${location.origin}${location.pathname}`;
+  // Le lien contient la clé d'accès : on ne l'affiche pas en entier à l'écran
+  $("share-link").textContent = `${location.host}${location.pathname}#cle=••••••`;
   show("view-main");
   render();
   if (ls.get(`velotaf:firstrun:${code}`)) { ls.del(`velotaf:firstrun:${code}`); openConfig(); }
 }
+
+// ---------- Accès au groupe ----------
+/** Clé du groupe calculée à partir du code d'accès (PBKDF2-SHA-256) : 32 caractères hexadécimaux. */
+export async function deriveKey(pass) {
+  const enc = new TextEncoder();
+  const base = await crypto.subtle.importKey("raw", enc.encode(pass.trim()), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(KEY_SALT), iterations: KEY_ITERATIONS }, base, 128);
+  return Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+const inviteLink = () => `${location.origin}${location.pathname}#cle=${code}`;
+
+/**
+ * Crée le groupe protégé. Si cet appareil administrait l'ancien groupe sans code d'accès,
+ * reprend ses réglages et ses inscriptions, puis vide l'ancien emplacement (visible de tous).
+ * Renvoie l'identifiant de la personne qui crée le groupe.
+ */
+async function createProtectedGroup(s, groupName, myName) {
+  let old = null, oldRiders = {}, legacy = null;
+  try {
+    legacy = await openStore(LEGACY_GROUP_CODE);
+    old = await legacy.getGroup();
+    if (old && Array.isArray(old.admins) && old.admins.includes(legacy.uid)) oldRiders = await legacy.getRiders();
+    else old = null;
+  } catch (err) { old = null; console.warn("Ancien groupe illisible, création d'un groupe vide", err); }
+
+  const now = Date.now();
+  const base = { meet: "", aller: "08:00", retour: "17:45", km: 0, dest: "", route: "" };
+  const keep = old ? Object.fromEntries(Object.keys(base).map((k) => [k, old[k] ?? base[k]])) : base;
+  await s.saveGroup({ ...keep, name: groupName, createdAt: now, admins: [s.uid] });
+
+  let meIdNew = null;
+  for (const [id, r] of Object.entries(oldRiders)) {
+    const mine = r.uid && r.uid === s.uid;
+    if (mine) meIdNew = id;
+    await s.saveRider(id, { name: mine ? myName : r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], updatedAt: now }, { anonymous: !mine });
+  }
+  if (!meIdNew) { meIdNew = randomId(16); await s.saveRider(meIdNew, { name: myName, days: {}, posts: [], updatedAt: now }); }
+
+  if (old) {
+    // Vide l'ancien emplacement : plus de prénoms, de trajets ni d'annonces lisibles sans code
+    for (const id of Object.keys(oldRiders)) await legacy.saveRider(id, { name: "—", days: {}, posts: [], updatedAt: now }, { anonymous: true });
+    await legacy.saveGroup({ ...base, name: "Groupe déplacé", createdAt: old.createdAt || now, admins: old.admins });
+  }
+  return meIdNew;
+}
+
+$("lock-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const st = $("lock-status"), btn = $("lock-form").querySelector("button");
+  const pass = $("lock-pass").value;
+  if (!pass.trim()) { st.className = "status err"; st.textContent = "Entrez le code d'accès."; return; }
+  st.className = "status"; st.textContent = "Vérification…"; btn.disabled = true;
+  try {
+    const key = await deriveKey(pass);
+    const s = await openStore(key);
+    if (!(await s.getGroup())) { st.className = "status err"; st.textContent = "Code d'accès incorrect."; return; }
+    ls.set("velotaf:key", key); $("lock-pass").value = ""; st.textContent = "";
+    boot();
+  } catch (err) { st.className = "status err"; st.textContent = `Vérification impossible : ${explain(err)}`; console.error(err); }
+  finally { btn.disabled = false; }
+});
+$("go-create").addEventListener("click", () => { show("view-home"); $("create-name").focus(); });
+$("go-lock").addEventListener("click", () => { show("view-lock"); $("lock-pass").focus(); });
+$("btn-logout").addEventListener("click", () => {
+  const b = $("btn-logout");
+  if (!b.dataset.confirm) { b.dataset.confirm = "1"; b.textContent = "Confirmer : quitter le groupe sur cet appareil ?"; setTimeout(() => { delete b.dataset.confirm; b.textContent = "Quitter le groupe sur cet appareil"; }, 4000); return; }
+  clearTimeout(timer); flush();
+  for (const k of ["me", "name", "firstrun"]) ls.del(`velotaf:${k}:${code}`);
+  ls.del("velotaf:key"); delete b.dataset.confirm; b.textContent = "Quitter le groupe sur cet appareil";
+  boot();
+});
 
 // ---------- Démarrage ----------
 let unsubs = [];
@@ -545,9 +628,13 @@ async function boot() {
   unsubs.forEach((u) => u()); unsubs = [];
   $("config-panel").hidden = true;
   cfg = {}; riders = {}; groupLoaded = ridersLoaded = false; meId = null;
-  code = GROUP_CODE;
-  renderConfig();
+  // Lien d'invitation : la clé arrive après #cle= ; on la mémorise puis on l'efface de la barre d'adresse
+  const m = location.hash.match(/^#cle=([0-9a-f]{32})$/);
+  if (m) ls.set("velotaf:key", m[1]);
   if (location.hash) history.replaceState(null, "", location.pathname);
+  code = ls.get("velotaf:key");
+  renderConfig();
+  if (!code || !/^[0-9a-f]{32}$/.test(code)) { code = null; show("view-lock"); if (isConfigured) banner(null); else demoBanner(); return; }
 
   banner("Chargement du groupe…");
   try { store = await openStore(code); }
@@ -569,7 +656,11 @@ async function boot() {
 
   unsubs.push(store.onGroup((g) => {
     groupLoaded = true;
-    if (!g) { groupLoaded = false; clearTimeout(slow); show("view-home"); if (isConfigured) banner(null); else demoBanner(); return; }
+    if (!g) {
+      // Clé mémorisée qui ne correspond à aucun groupe (lien incomplet, ou groupe recréé) : on redemande le code
+      groupLoaded = false; clearTimeout(slow); ls.del("velotaf:key"); unsubs.forEach((u) => u()); unsubs = [];
+      show("view-lock"); banner("Ce lien ou ce code ne correspond à aucun groupe. Entrez le code d'accès.", true); return;
+    }
     cfg = g; renderConfig();
     $("btn-config").hidden = $("view-main").hidden || !isAdmin();
     if (!isAdmin()) $("config-panel").hidden = true;
@@ -582,6 +673,9 @@ async function boot() {
     ready();
   }, onErr));
 }
+
+// Lien d'invitation ouvert alors que le site est déjà affiché
+window.addEventListener("hashchange", () => { if (/^#cle=[0-9a-f]{32}$/.test(location.hash)) boot(); });
 
 // Chaque minute : fait disparaître les annonces de plus de 2 h et passe au jour suivant si besoin.
 setInterval(() => { if (meId) render(); }, 60e3);

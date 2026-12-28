@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Politique de sécurité : seuls ce site, Firebase et Google Fonts peuvent fournir du code, des styles ou des données. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.googleapis.com https://www.gstatic.com https://*.firebaseio.com wss://*.firebaseio.com; frame-src https://*.firebaseapp.com https://apis.google.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <title>Vélotaf</title>
 <meta name="description" content="Organisez votre groupe de vélotaf : qui roule demain, retards et kilomètres du mois.">
 <meta name="theme-color" content="#1f6f5c">
@@ -36,19 +39,35 @@
 
   <div class="banner" id="banner" hidden></div>
 
-  <!-- Mise en place du groupe (première visite) -->
+  <!-- Accès au groupe : code d'accès -->
+  <section class="panel" id="view-lock" hidden aria-labelledby="lock-h">
+    <h2 id="lock-h">Accès au groupe</h2>
+    <p class="lead">Le planning du groupe est protégé. Entrez le code d'accès que l'organisateur vous a donné, ou ouvrez le lien d'invitation qu'il vous a envoyé.</p>
+    <form class="form card" id="lock-form">
+      <label class="field"><span class="label">Code d'accès</span><input id="lock-pass" type="password" autocomplete="current-password" maxlength="100" required></label>
+      <button class="primary" type="submit">Entrer</button>
+      <span class="status" id="lock-status"></span>
+    </form>
+    <button class="linkbtn" type="button" id="go-create">Vous êtes l'organisateur et le groupe n'existe pas encore ? Créez-le</button>
+  </section>
+
+  <!-- Mise en place du groupe (une seule fois) -->
   <section class="panel" id="view-home" hidden aria-labelledby="home-h">
     <h2 id="home-h">Mettre en place le groupe</h2>
-    <p class="lead">Le groupe n'existe pas encore. Donnez-lui un nom et indiquez votre prénom : vous en serez l'administrateur et pourrez régler le rendez-vous et les horaires.</p>
+    <p class="lead">Choisissez le nom du groupe, un code d'accès et votre prénom. Vous en serez l'administrateur. Les cyclistes devront connaître le code, ou recevoir le lien d'invitation, pour voir le planning.</p>
     <div class="home-grid">
       <form class="form card" id="create-form">
         <h3>Créer le groupe</h3>
         <label class="field"><span class="label">Nom du groupe</span><input id="create-name" maxlength="60" placeholder="Vélotaf Hôpital Nord" required></label>
+        <label class="field"><span class="label">Code d'accès (8 caractères minimum)</span><input id="create-pass" type="password" autocomplete="new-password" minlength="8" maxlength="100" required></label>
+        <label class="field"><span class="label">Code d'accès, encore une fois</span><input id="create-pass2" type="password" autocomplete="new-password" minlength="8" maxlength="100" required></label>
         <label class="field"><span class="label">Votre prénom</span><input id="create-me" maxlength="40" placeholder="Camille" required autocomplete="given-name"></label>
+        <p class="hint">Notez bien ce code : il ne peut pas être récupéré. Choisissez une phrase ou un mélange difficile à deviner, pas le nom du groupe.</p>
         <button class="primary" type="submit">Créer le groupe</button>
         <span class="status" id="create-status"></span>
       </form>
     </div>
+    <button class="linkbtn" type="button" id="go-lock">← J'ai déjà le code d'accès</button>
   </section>
 
   <!-- Identité -->
@@ -94,7 +113,7 @@
   <!-- Vue principale -->
   <div id="view-main" hidden>
     <div class="sharebar">
-      <span class="label">Lien à partager</span>
+      <span class="label">Lien d'invitation</span>
       <code id="share-link" class="mono"></code>
       <button class="ghost small" type="button" id="btn-copy">Copier</button>
       <span class="spacer"></span>
@@ -210,7 +229,7 @@
     </div>
   </div>
 
-  <footer>Vélotaf · le planning est visible par toute personne qui a le lien du site</footer>
+  <footer>Vélotaf · le planning n'est visible qu'avec le code d'accès ou le lien d'invitation · <button class="linkbtn" type="button" id="btn-logout">Quitter le groupe sur cet appareil</button></footer>
 </div>
 <script type="module" src="app.js"></script>
 </body>

@@ -43,12 +43,16 @@ Ces valeurs ne sont pas secrètes : elles identifient le projet. La protection v
 
 ### 3. Créer le groupe
 
-1. Ouvrez le site : à la première visite, il propose de **créer le groupe** (nom et votre prénom).
-   Vous en devenez l'administrateur.
+1. Ouvrez le site et touchez **« Créez-le »** : choisissez le nom du groupe, un **code d'accès**
+   (8 caractères minimum, une petite phrase par exemple) et votre prénom. Vous en devenez l'administrateur.
+   Si cet appareil administrait déjà l'ancien groupe sans code, ses réglages et ses inscriptions sont repris,
+   puis l'ancien emplacement est vidé.
 2. Remplissez les réglages (rendez-vous, horaires, distance).
-3. Envoyez **l'adresse du site** aux collègues (messagerie, e-mail…).
+3. Envoyez aux collègues **le lien d'invitation** (bouton « Copier » en haut du planning), en message privé.
+   Ou donnez-leur l'adresse du site et le code d'accès.
 
-L'identifiant du groupe est fixé dans [`groupe.js`](groupe.js). Pour repartir de zéro, changez-le.
+Le code d'accès ne peut pas être récupéré : notez-le. L'emplacement des données est calculé à partir de lui
+(PBKDF2-SHA-256, 250 000 tours) ; il n'apparaît ni dans le site ni dans ce dépôt.
 
 ---
 
@@ -68,12 +72,28 @@ python3 -m http.server 8000
 
 ## Sécurité et vie privée
 
-- **Toute personne qui a l'adresse du site peut lire le planning et s'y inscrire.** Ne la publiez pas sur un
-  réseau social. Seuls les administrateurs peuvent modifier les réglages.
-- Il est impossible de lister les groupes existants sans connaître leur code (règle `allow list: if false`).
+- **Le planning n'est lisible qu'avec le code d'accès ou le lien d'invitation.** L'adresse du site seule ne donne
+  accès à rien. Le lien d'invitation vaut le code : envoyez-le en privé, ne le publiez pas.
+- Si le code ou le lien a fuité, recréez le groupe avec un nouveau code (bouton « Quitter le groupe sur cet
+  appareil », puis « Créez-le ») et envoyez le nouveau lien.
+- Il est impossible de lister les groupes existants (règle `allow list: if false`), et il faut être connecté
+  (connexion anonyme Firebase) pour lire quoi que ce soit.
+- Seuls les administrateurs peuvent modifier les réglages.
+- La page refuse de charger du code venant d'ailleurs que du site, de Firebase et de Google Fonts
+  (politique de sécurité du contenu, CSP).
 - Seuls les prénoms, les jours cochés et les annonces des 2 dernières heures sont stockés (elles s'effacent ensuite). Les jours de plus de 2 mois
   sont effacés automatiquement à la prochaine modification de chaque cycliste.
 - Les règles vérifient la forme et la taille des données envoyées.
+
+### Protections supplémentaires conseillées (console Google, 5 minutes)
+
+1. **Restreindre la clé d'API au site** : [console.cloud.google.com](https://console.cloud.google.com) → projet
+   `velotaf-fde7a` → *API et services* → *Identifiants* → la clé « Browser key » → *Restrictions relatives aux
+   applications* : **Sites Web**, ajoutez `https://remywdm-netizen.github.io/*` (et `http://localhost:8000/*`
+   pour les essais). Enregistrez.
+2. **Alerte de budget** : *Facturation* → *Budgets et alertes*, si vous avez activé la facturation.
+
+Pour ne garder qu'un groupe, la console Firebase permet de supprimer à la main un groupe créé par erreur.
 
 ## Fichiers
 
@@ -82,7 +102,7 @@ python3 -m http.server 8000
 | `index.html` | Structure de la page |
 | `style.css` | Mise en forme (clair et sombre) |
 | `app.js` | Logique : planning, annonces, statistiques, réglages |
-| `groupe.js` | Identifiant du groupe unique du site |
+| `groupe.js` | Paramètres du code d'accès (sel, nombre de tours) et ancien emplacement du groupe |
 | `store.js` | Accès aux données (Firestore, ou navigateur en mode démo) |
 | `firebase-config.js` | Configuration Firebase à remplir |
 | `firestore.rules` | Règles de sécurité à coller dans la console Firebase |
@@ -94,5 +114,8 @@ python3 -m http.server 8000
   qui crée le groupe en est administratrice ; elle peut cocher d'autres membres dans les réglages.
 - Le droit d'administrateur est lié à l'appareil et au navigateur. Si l'administrateur change de téléphone,
   un autre administrateur doit lui redonner le droit. S'il n'y en a pas d'autre, modifiez le champ `admins`
-  du groupe dans la console Firebase (Firestore → `groups` → code du groupe).
-- Si quelqu'un change de téléphone, il lui suffit de rouvrir le lien et de choisir son prénom dans la liste.
+  du groupe dans la console Firebase (Firestore → `groups` → le groupe).
+- Si quelqu'un change de téléphone, il lui suffit de rouvrir le lien d'invitation (ou d'entrer le code) et de
+  choisir son prénom dans la liste.
+- Une personne du groupe peut choisir le prénom d'une autre et modifier ses trajets : le groupe repose sur la
+  confiance entre collègues.

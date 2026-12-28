@@ -72,6 +72,21 @@ python3 -m http.server 8000
 
 ## Sécurité et vie privée
 
+### Ce que voit l'extérieur (Google, GitHub, un curieux)
+
+- **Les données sont chiffrées dans le navigateur** (AES-256-GCM) avant d'être envoyées. Nom du groupe,
+  rendez-vous, itinéraire, prénoms, trajets, horaires et annonces : Firebase ne stocke qu'un bloc illisible.
+  La clé vient du code d'accès et ne quitte jamais les téléphones.
+- Firebase ne voit en clair que des identifiants anonymes et aléatoires (appareils, administrateurs, fiches)
+  et le nombre de fiches du groupe.
+- Le site n'appelle que deux services Google : la connexion anonyme et la base Firestore.
+  Les polices et le SDK Firebase sont hébergés sur le site lui-même : aucune requête vers Google Fonts ou gstatic.
+- Aucune statistique de visite, aucun traceur. La page demande à ne pas être indexée par les moteurs
+  de recherche et n'envoie pas d'adresse d'origine (« referrer ») aux autres sites.
+- Le dépôt GitHub ne contient aucune donnée du groupe.
+
+### Accès au groupe
+
 - **Le planning n'est lisible qu'avec le code d'accès ou le lien d'invitation.** L'adresse du site seule ne donne
   accès à rien. Le lien d'invitation vaut le code : envoyez-le en privé, ne le publiez pas.
 - Si le code ou le lien a fuité, recréez le groupe avec un nouveau code (bouton « Quitter le groupe sur cet
@@ -107,6 +122,8 @@ Pour ne garder qu'un groupe, la console Firebase permet de supprimer à la main 
 | `firebase-config.js` | Configuration Firebase à remplir |
 | `firestore.rules` | Règles de sécurité à coller dans la console Firebase |
 | `manifest.webmanifest`, `icon.svg` | Ajout à l'écran d'accueil du téléphone |
+| `fonts/` | Polices Barlow et JetBrains Mono (licence SIL OFL) |
+| `vendor/firebase/` | SDK Firebase 10.12.2 (licence Apache-2.0), hébergé sur le site |
 
 ## Limites connues
 

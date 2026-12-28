@@ -67,7 +67,7 @@ function avatar(name) {
 }
 
 // ---------- État ----------
-let store = null, code = null, meId = null;
+let store = null, code = null, secret = null, meId = null;
 let cfg = {}, riders = {}, weekOffset = 0, rideDay = new Date();
 let pickedDay = null; // jour futur choisi par l'utilisateur (AAAA-MM-JJ), sinon le prochain trajet
 const fromIso = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -492,11 +492,11 @@ $("create-form").addEventListener("submit", async (e) => {
   if (sameName(pass) === sameName(groupName)) return fail("Le code d'accès ne doit pas être le nom du groupe.");
   st.className = "status"; st.textContent = "Création…"; btn.disabled = true;
   try {
-    const newCode = await deriveKey(pass);
-    const s = await openStore(newCode);
+    const newSecret = await deriveKey(pass), newCode = placeOfKey(newSecret);
+    const s = await openStore(newCode, newSecret);
     if (await s.getGroup()) { btn.disabled = false; return fail("Un groupe utilise déjà ce code d'accès. Entrez-le dans « J'ai déjà le code d'accès »."); }
     const meIdNew = await createProtectedGroup(s, groupName, myName);
-    ls.set("velotaf:key", newCode);
+    ls.set("velotaf:key", newSecret);
     ls.set(`velotaf:me:${newCode}`, meIdNew); ls.set(`velotaf:name:${newCode}`, myName);
     ls.set(`velotaf:firstrun:${newCode}`, "1");
     $("create-pass").value = $("create-pass2").value = "";
@@ -552,14 +552,18 @@ function enterMain(id) {
 }
 
 // ---------- Accès au groupe ----------
-/** Clé du groupe calculée à partir du code d'accès (PBKDF2-SHA-256) : 32 caractères hexadécimaux. */
+/** Clé secrète du groupe calculée à partir du code d'accès (PBKDF2-SHA-256) : 64 caractères hexadécimaux. */
 export async function deriveKey(pass) {
   const enc = new TextEncoder();
   const base = await crypto.subtle.importKey("raw", enc.encode(pass.trim()), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(KEY_SALT), iterations: KEY_ITERATIONS }, base, 128);
+  // 256 bits : les 128 premiers donnent l'emplacement du groupe, l'ensemble sert de clé de chiffrement
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(KEY_SALT), iterations: KEY_ITERATIONS }, base, 256);
   return Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, "0")).join("");
 }
-const inviteLink = () => `${location.origin}${location.pathname}#cle=${code}`;
+const inviteLink = () => `${location.origin}${location.pathname}#cle=${secret}`;
+/** Emplacement du groupe dans la base : la première moitié de la clé, qui ne permet pas de déchiffrer. */
+const placeOfKey = (k) => k.slice(0, 32);
+const KEY_RE = /^[0-9a-f]{64}$/;
 
 /**
  * Crée le groupe protégé. Si cet appareil administrait l'ancien groupe sans code d'accès,
@@ -604,7 +608,7 @@ $("lock-form").addEventListener("submit", async (e) => {
   st.className = "status"; st.textContent = "Vérification…"; btn.disabled = true;
   try {
     const key = await deriveKey(pass);
-    const s = await openStore(key);
+    const s = await openStore(placeOfKey(key), key);
     if (!(await s.getGroup())) { st.className = "status err"; st.textContent = "Code d'accès incorrect."; return; }
     ls.set("velotaf:key", key); $("lock-pass").value = ""; st.textContent = "";
     boot();
@@ -629,15 +633,21 @@ async function boot() {
   $("config-panel").hidden = true;
   cfg = {}; riders = {}; groupLoaded = ridersLoaded = false; meId = null;
   // Lien d'invitation : la clé arrive après #cle= ; on la mémorise puis on l'efface de la barre d'adresse
-  const m = location.hash.match(/^#cle=([0-9a-f]{32})$/);
-  if (m) ls.set("velotaf:key", m[1]);
+  const m = location.hash.match(/^#cle=([0-9a-f]+)$/);
+  if (m && KEY_RE.test(m[1])) ls.set("velotaf:key", m[1]);
   if (location.hash) history.replaceState(null, "", location.pathname);
-  code = ls.get("velotaf:key");
+  secret = ls.get("velotaf:key");
   renderConfig();
-  if (!code || !/^[0-9a-f]{32}$/.test(code)) { code = null; show("view-lock"); if (isConfigured) banner(null); else demoBanner(); return; }
+  if (!secret || !KEY_RE.test(secret)) {
+    secret = code = null; ls.del("velotaf:key"); show("view-lock");
+    if (m) banner("Ce lien d'invitation est ancien ou incomplet. Entrez le code d'accès du groupe.", true);
+    else if (isConfigured) banner(null); else demoBanner();
+    return;
+  }
+  code = placeOfKey(secret);
 
   banner("Chargement du groupe…");
-  try { store = await openStore(code); }
+  try { store = await openStore(code, secret); }
   catch (err) { banner(`Impossible de joindre la base de données : ${explain(err)}`, true); console.error(err); return; }
 
   const slow = setTimeout(() => { if (!groupLoaded) banner("Le groupe ne répond pas encore. Vérifiez votre connexion.", true); }, 10000);
@@ -646,6 +656,7 @@ async function boot() {
   const ready = () => {
     if (!groupLoaded || !ridersLoaded) return;
     clearTimeout(slow);
+    reseal();
     if (isConfigured) banner(null); else demoBanner();
     if (meId) { render(); return; }
     const saved = ls.get(`velotaf:me:${code}`);
@@ -674,8 +685,22 @@ async function boot() {
   }, onErr));
 }
 
+// Données encore en clair (groupe créé avant le chiffrement) : un administrateur les rechiffre une fois.
+const resealed = new Set();
+function reseal() {
+  if (!isAdmin() || !store) return;
+  const jobs = [];
+  if (cfg._clear && !resealed.has("groupe")) { resealed.add("groupe"); jobs.push(store.saveGroup(cfg)); }
+  for (const [id, r] of Object.entries(riders)) {
+    if (!r._clear || resealed.has(id) || id === pending?.id) continue;
+    resealed.add(id);
+    jobs.push(store.saveRider(id, r, { anonymous: r.uid !== store.uid }));
+  }
+  Promise.all(jobs).catch((err) => console.warn("Rechiffrement incomplet", err));
+}
+
 // Lien d'invitation ouvert alors que le site est déjà affiché
-window.addEventListener("hashchange", () => { if (/^#cle=[0-9a-f]{32}$/.test(location.hash)) boot(); });
+window.addEventListener("hashchange", () => { if (/^#cle=/.test(location.hash)) boot(); });
 
 // Chaque minute : fait disparaître les annonces de plus de 2 h et passe au jour suivant si besoin.
 setInterval(() => { if (meId) render(); }, 60e3);

@@ -22,6 +22,18 @@ service cloud.firestore {
     }
 
     function validGroup(d) {
+      return (sealed(d, ['v', 'enc', 'admins'], 8000)
+          && d.admins is list && d.admins.size() >= 1 && d.admins.size() <= 10)
+        || clearGroup(d);
+    }
+
+    // Document chiffré dans le navigateur : Firebase ne voit qu'un bloc illisible de taille limitée.
+    function sealed(d, keys, maxSize) {
+      return d.keys().hasOnly(keys) && d.v == 1 && d.enc is string && d.enc.size() > 0 && d.enc.size() <= maxSize;
+    }
+
+    // Ancien format, en clair (groupe d'avant le chiffrement, et vidage de l'ancien emplacement).
+    function clearGroup(d) {
       return d.keys().hasOnly(['name', 'meet', 'aller', 'retour', 'km', 'dest', 'route', 'createdAt', 'admins'])
         && (!('admins' in d) || (d.admins is list && d.admins.size() >= 1 && d.admins.size() <= 10))
         && shortString(d.name, 60)
@@ -35,8 +47,12 @@ service cloud.firestore {
     }
 
     function validRider(d) {
+      return (!('uid' in d) || d.uid == request.auth.uid)
+        && (sealed(d, ['v', 'enc', 'uid'], 60000) || clearRider(d));
+    }
+
+    function clearRider(d) {
       return d.keys().hasOnly(['name', 'days', 'posts', 'updatedAt', 'uid'])
-        && (!('uid' in d) || d.uid == request.auth.uid)
         && shortString(d.name, 40) && d.name.size() > 0
         && d.days is map && d.days.size() <= 80
         && d.posts is list && d.posts.size() <= 20
@@ -53,8 +69,7 @@ service cloud.firestore {
       // (Un groupe créé avant l'ajout des administrateurs reste modifiable par tous jusqu'au premier enregistrement.)
       allow update: if signedIn() && validCode(code) && validGroup(request.resource.data)
         && request.auth.uid in resource.data.get('admins', [request.auth.uid])
-        && request.auth.uid in request.resource.data.admins
-        && (!('createdAt' in resource.data) || request.resource.data.get('createdAt', 0) == resource.data.createdAt);
+        && request.auth.uid in request.resource.data.admins;
       allow delete: if false;
 
       match /riders/{riderId} {

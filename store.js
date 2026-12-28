@@ -12,14 +12,74 @@
 //   getRiders()                -> Promise<{ id: objet }>
 //   saveRider(id, data, opts)  -> Promise ; opts.anonymous : ne pas lier la fiche à cet appareil (reprise de données)
 
+//
+// Chiffrement : quand openStore reçoit la clé secrète du groupe, tout le contenu (nom du groupe, rendez-vous,
+// prénoms, trajets, annonces) est chiffré dans le navigateur (AES-256-GCM) avant d'être envoyé.
+// Firebase ne stocke qu'un bloc illisible, plus les identifiants anonymes des administrateurs et des appareils,
+// dont les règles de sécurité ont besoin.
+
 import { FIREBASE_CONFIG } from "./firebase-config.js";
 
-const FIREBASE_VERSION = "10.12.2";
+// SDK Firebase : version 10.12.2, copiée dans vendor/firebase.
 
 export const isConfigured = Boolean(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId);
 
-export async function openStore(code) {
-  return isConfigured ? firebaseStore(code) : localStore(code);
+export async function openStore(code, secret) {
+  const raw = isConfigured ? await firebaseStore(code) : localStore(code);
+  return secret ? await encrypted(raw, secret) : raw;
+}
+
+// ---------- Chiffrement ----------
+const enc = new TextEncoder(), dec = new TextDecoder();
+const hexBytes = (h) => new Uint8Array(h.match(/../g).map((x) => parseInt(x, 16)));
+const toB64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+
+async function encrypted(raw, secret) {
+  const base = await crypto.subtle.importKey("raw", hexBytes(secret), "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: enc.encode("velotaf-chiffrement-v1") },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  // Les données sont liées à leur emplacement : un bloc copié vers une autre fiche ne se déchiffre pas.
+  const seal = async (obj, where) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(where) }, key, enc.encode(JSON.stringify(obj))));
+    const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12);
+    return toB64(out);
+  };
+  const open = async (b64, where) => {
+    const u8 = fromB64(b64);
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: u8.subarray(0, 12), additionalData: enc.encode(where) }, key, u8.subarray(12));
+    return JSON.parse(dec.decode(pt));
+  };
+  // Lecture : document chiffré, ou ancien document en clair (marqué _clear pour être rechiffré).
+  const readGroup = async (g) => {
+    if (!g) return null;
+    if (typeof g.enc !== "string") return { ...g, _clear: true };
+    try { return { ...(await open(g.enc, "groupe")), admins: g.admins }; } catch { return null; }
+  };
+  const readRider = async (id, r) => {
+    if (typeof r.enc !== "string") return { ...r, _clear: true };
+    try { const d = await open(r.enc, `cycliste:${id}`); return r.uid ? { ...d, uid: r.uid } : d; } catch { return null; }
+  };
+  const readRiders = async (all) => {
+    const out = {};
+    await Promise.all(Object.entries(all).map(async ([id, r]) => { const d = await readRider(id, r); if (d) out[id] = d; }));
+    return out;
+  };
+  // Les notifications arrivent dans l'ordre, le déchiffrement est asynchrone : on ignore un résultat dépassé.
+  const ordered = (read, cb) => { let n = 0; return (v) => { const mine = ++n; read(v).then((d) => { if (mine === n) cb(d); }); }; };
+  const strip = ({ _clear, uid, admins, ...rest }) => rest;
+
+  return {
+    kind: raw.kind,
+    uid: raw.uid,
+    async getGroup() { return readGroup(await raw.getGroup()); },
+    async saveGroup(data) { return raw.saveGroup({ v: 1, enc: await seal(strip(data), "groupe"), admins: data.admins }); },
+    onGroup(cb, onErr) { return raw.onGroup(ordered(readGroup, cb), onErr); },
+    onRiders(cb, onErr) { return raw.onRiders(ordered(readRiders, cb), onErr); },
+    async getRiders() { return readRiders(await raw.getRiders()); },
+    async saveRider(id, data, opts) { return raw.saveRider(id, { v: 1, enc: await seal(strip(data), `cycliste:${id}`) }, opts); },
+  };
 }
 
 // Firebase n'est initialisé qu'une fois par page, même si l'on change de groupe.
@@ -27,12 +87,14 @@ let firebaseReady = null;
 function initFirebase() {
   if (firebaseReady) return firebaseReady;
   firebaseReady = (async () => {
-    const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
+    // SDK hébergé sur le site lui-même (vendor/firebase) : aucune requête vers un CDN de Google.
+    const base = new URL("./vendor/firebase", import.meta.url).href;
     const { initializeApp } = await import(`${base}/firebase-app.js`);
     const fsMod = await import(`${base}/firebase-firestore.js`);
-    const { getAuth, signInAnonymously, onAuthStateChanged } = await import(`${base}/firebase-auth.js`);
+    const { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, signInAnonymously, onAuthStateChanged } = await import(`${base}/firebase-auth.js`);
     const app = initializeApp(FIREBASE_CONFIG);
-    const auth = getAuth(app);
+    // Sans module de connexion par fenêtre ou redirection : aucune page Google n'est chargée en arrière-plan.
+    const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
     // Connexion anonyme : invisible pour l'utilisateur, elle donne un identifiant stable à cet appareil.
     const user = await new Promise((resolve, reject) => {
       const stop = onAuthStateChanged(auth, (u) => {

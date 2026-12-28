@@ -1,0 +1,2 @@
+SDK Firebase JS 10.12.2 (paquet npm « firebase »), licence Apache-2.0.
+Copié tel quel, sauf l’adresse de firebase-app.js rendue locale : le site ne charge plus rien depuis gstatic.com.

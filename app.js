@@ -1,5 +1,5 @@
-import { openStore, isConfigured, sha256hex } from "./store.js?v=9";
-import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js?v=9";
+import { openStore, isConfigured, sha256hex } from "./store.js?v=11";
+import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js?v=11";
 
 const $ = (id) => document.getElementById(id);
 const DAYS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
@@ -84,6 +84,7 @@ let groupLoaded = false, ridersLoaded = false;
 
 function show(view) {
   for (const v of ["view-lock", "view-home", "view-who", "view-main"]) $(v).hidden = v !== view;
+  if (view !== "view-main" && location.hash) history.replaceState(null, "", location.pathname);
   $("facts").hidden = view === "view-home" || view === "view-lock";
   $("btn-logout").hidden = view === "view-home" || view === "view-lock";
   $("btn-config").hidden = view !== "view-main" || !isAdmin();
@@ -286,6 +287,7 @@ function renderFeed(ids) {
   const all = [];
   ids.forEach((u) => (riders[u]?.posts || []).forEach((p) => { if (p && p.t > since) all.push({ ...p, u }); }));
   all.sort((a, b) => b.t - a.t);
+  renderUnread(all);
   const ul = $("feed"); ul.replaceChildren();
   if (!all.length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "Pas d'annonce. Prévenez ici en cas de retard ou d'absence."; ul.append(li); return; }
   all.slice(0, 30).forEach((p) => {
@@ -308,12 +310,65 @@ export function monthTrips(ridersMap, now) {
   return trips;
 }
 
+// ---------- Badges de récompense ----------
+export const BADGES = [
+  { km: 100, name: "100 km", tier: "bronze" },
+  { km: 500, name: "500 km", tier: "argent" },
+  { km: 1000, name: "1 000 km", tier: "or" },
+];
+/** Kilomètres parcourus par une personne depuis son inscription : archive + trajets passés encore en mémoire. */
+export function totalKm(r, km, now = new Date()) {
+  const t = iso(now);
+  let legs = 0;
+  for (const [k, v] of Object.entries(r?.days || {})) if (k <= t && v) legs += (v.aller ? 1 : 0) + (v.retour ? 1 : 0);
+  return (Number(r?.kmArch) || 0) + legs * km;
+}
+const fmtKm = (n) => Math.round(n).toLocaleString("fr-FR");
+
+function medal(b, earned) {
+  const el = document.createElement("div"); el.className = `medal ${b.tier}` + (earned ? " earned" : "");
+  el.setAttribute("role", "img"); el.setAttribute("aria-label", `Badge ${b.name}${earned ? " obtenu" : " pas encore obtenu"}`);
+  const n = document.createElement("strong"); n.textContent = b.km >= 1000 ? `${b.km / 1000}k` : String(b.km);
+  const u = document.createElement("small"); u.textContent = "km";
+  el.append(n, u); return el;
+}
+
+function renderBadges() {
+  const km = Number(cfg.km) || 0;
+  $("rewards-panel").hidden = !km;
+  if (!km || !meId) return;
+  const mine = totalKm(riders[meId], km);
+  const box = $("my-medals"); box.replaceChildren(...BADGES.map((b) => medal(b, mine >= b.km)));
+  const next = BADGES.find((b) => mine < b.km);
+  $("my-km").textContent = fmtKm(mine);
+  $("next-badge").textContent = next ? `Encore ${fmtKm(next.km - mine)} km pour le badge ${next.name}.` : "Tous les badges obtenus. Chapeau !";
+  const prev = next ? (BADGES[BADGES.indexOf(next) - 1]?.km || 0) : 1, goal = next ? next.km : 1;
+  $("badge-bar").style.width = `${next ? Math.min(100, ((mine - prev) / (goal - prev)) * 100) : 100}%`;
+  // Bravo quand un nouveau badge est atteint (une fois par badge et par appareil)
+  const got = BADGES.filter((b) => mine >= b.km).length, seenKey = `velotaf:badges:${code}:${meId}`;
+  const seen = Number(ls.get(seenKey) ?? -1);
+  if (seen >= 0 && got > seen) { $("badge-bravo").hidden = false; $("badge-bravo").textContent = `🎉 Bravo ! Nouveau badge : ${BADGES[got - 1].name}.`; }
+  if (got !== seen) ls.set(seenKey, String(got));
+  // Le groupe
+  const list = $("group-medals"); list.replaceChildren();
+  Object.entries(riders).map(([id, r]) => ({ id, r, t: totalKm(r, km) })).filter((x) => x.t > 0).sort((a, b) => b.t - a.t).forEach(({ id, r, t }) => {
+    const li = document.createElement("li");
+    const s = document.createElement("span"); s.className = "who"; s.textContent = id === meId ? `${r.name || "Moi"} (vous)` : (r.name || "Cycliste");
+    const m = document.createElement("span"); m.className = "mini";
+    BADGES.filter((b) => t >= b.km).forEach((b) => { const d = document.createElement("span"); d.className = `dot ${b.tier}`; d.title = `Badge ${b.name}`; d.textContent = b.km >= 1000 ? "1k" : b.km; m.append(d); });
+    const k = document.createElement("span"); k.className = "km mono"; k.textContent = `${fmtKm(t)} km`;
+    li.append(avatar(r.name), s, m, k); list.append(li);
+  });
+  if (!list.children.length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "Aucun trajet encore. Le premier tour de roue compte !"; list.append(li); }
+}
+
 function renderStats() {
   const trips = monthTrips(riders, new Date());
   const km = trips * (Number(cfg.km) || 0);
   $("s-trips").textContent = trips;
   $("s-km").textContent = Math.round(km).toLocaleString("fr-FR");
   $("s-co2").textContent = `${Math.round(km * 0.2).toLocaleString("fr-FR")} kg`;
+  renderBadges();
 }
 
 // ---------- Écriture de mon document (une écriture à la fois) ----------
@@ -321,14 +376,22 @@ let pending = null, writing = false, timer = null;
 
 function myDoc() {
   const cur = riders[meId] || {};
-  return { name: cur.name || ls.get(`velotaf:name:${code}`) || "Cycliste", days: { ...(cur.days || {}) }, posts: (cur.posts || []).slice() };
+  return {
+    name: cur.name || ls.get(`velotaf:name:${code}`) || "Cycliste", days: { ...(cur.days || {}) }, posts: (cur.posts || []).slice(),
+    ...(cur.ownerHash ? { ownerHash: cur.ownerHash } : {}), kmArch: Number(cur.kmArch) || 0,
+  };
 }
 
-export function prune(d, now = new Date()) {
+export function prune(d, now = new Date(), km = Number(cfg.km) || 0) {
   // 35 jours d'historique suffisent pour les statistiques du mois et gardent le document
   // sous la limite de 80 jours fixée par les règles Firestore, même avec beaucoup de jours à venir.
   const cutoff = iso(addDays(now, -35));
-  for (const k of Object.keys(d.days)) { const v = d.days[k]; if (k < cutoff || !v || (!v.aller && !v.retour)) delete d.days[k]; }
+  for (const k of Object.keys(d.days)) {
+    const v = d.days[k];
+    // Les trajets effacés de l'historique restent comptés dans le total de kilomètres (badges)
+    if (k < cutoff && v) d.kmArch = (Number(d.kmArch) || 0) + ((v.aller ? 1 : 0) + (v.retour ? 1 : 0)) * km;
+    if (k < cutoff || !v || (!v.aller && !v.retour)) delete d.days[k];
+  }
   const since = now.getTime() - POST_TTL;
   d.posts = d.posts.filter((p) => p.t > since).slice(-20);
   return d;
@@ -418,6 +481,33 @@ for (const leg of ["aller", "retour"]) {
 }
 $("ed-from").addEventListener("change", (e) => setDay(editDay, { allerFrom: e.target.value }));
 // Choix du jour réglé dans la carte du haut
+// ---------- Onglets ----------
+const TABS = ["trajet", "semaine", "discussion"];
+let tab = TABS.includes(ls.get("velotaf:tab")) ? ls.get("velotaf:tab") : "trajet";
+function showTab(t, focus = false) {
+  tab = TABS.includes(t) ? t : "trajet"; ls.set("velotaf:tab", tab);
+  for (const x of TABS) {
+    const b = $(`tab-${x}`), on = x === tab;
+    b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; $(`pane-${x}`).hidden = !on;
+    if (on && focus) b.focus();
+  }
+  if (meId) render();
+}
+for (const x of TABS) $(`tab-${x}`).addEventListener("click", () => showTab(x));
+document.querySelector(".tabs").addEventListener("keydown", (e) => {
+  const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return;
+  e.preventDefault(); showTab(TABS[(TABS.indexOf(tab) + d + TABS.length) % TABS.length], true);
+});
+/** Pastille « Discussion » : messages des autres arrivés depuis la dernière visite de l'onglet. */
+function renderUnread(all) {
+  const key = `velotaf:seen:${code}`;
+  if (tab === "discussion" && !$("view-main").hidden) ls.set(key, String(Date.now()));
+  const seen = Number(ls.get(key)) || 0;
+  const n = all.filter((p) => p.u !== meId && p.t > seen).length;
+  $("unread").hidden = !n; $("unread").textContent = n > 9 ? "9+" : String(n);
+  $("unread").setAttribute("aria-label", `${n} nouveau${n > 1 ? "x" : ""} message${n > 1 ? "s" : ""}`);
+}
+
 function pickDay(di) { pickedDay = di; render(); }
 function stepDay(n) { pickDay(iso(addDays(rideDay, n))); }
 $("day-prev").addEventListener("click", () => stepDay(-1));
@@ -425,7 +515,7 @@ $("day-next").addEventListener("click", () => stepDay(1));
 $("day-reset").addEventListener("click", () => pickDay(null));
 $("week").addEventListener("click", (e) => {
   const b = e.target.closest("button.daybtn"); if (!b) return;
-  pickDay(b.dataset.day);
+  pickDay(b.dataset.day); showTab("trajet");
   $("today-h").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
 });
 $("wk-prev").addEventListener("click", () => { weekOffset--; render(); });
@@ -476,7 +566,7 @@ function renderLocks() {
       b.addEventListener("click", async () => {
         if (!b.dataset.confirm) { b.dataset.confirm = "1"; b.textContent = "Confirmer ?"; setTimeout(() => { delete b.dataset.confirm; b.textContent = "Libérer"; }, 4000); return; }
         b.disabled = true; b.textContent = "…";
-        try { await store.saveRider(id, { ...r, updatedAt: Date.now() }, { owner: null }); }
+        try { const { ownerHash: _h, ...rest } = r; await store.saveRider(id, { ...rest, updatedAt: Date.now() }, { owner: null }); }
         catch (err) { b.disabled = false; b.textContent = "Libérer"; $("cfg-status").className = "status err"; $("cfg-status").textContent = `Impossible de libérer : ${explain(err)}`; }
       });
       row.append(b);
@@ -571,7 +661,11 @@ function showWho() {
     const b = document.createElement("button"); b.type = "button"; b.className = "chip";
     const s = document.createElement("span"); s.textContent = riders[id].name || "Cycliste";
     b.append(avatar(riders[id].name), s);
-    if (lockedByOther(id) && isAdmin()) {
+    if (lockedByOther(id) && ls.get(pkKey(id))) {
+      // Mon prénom, pris entre-temps sur mon autre appareil (Safari / icône de l'écran d'accueil) : un toucher le reprend
+      b.title = "Votre prénom est ouvert sur un autre de vos appareils : touchez pour le reprendre ici";
+      b.addEventListener("click", () => reclaim(id));
+    } else if (lockedByOther(id) && isAdmin()) {
       // Un administrateur peut reprendre un prénom verrouillé (le sien, après un changement de téléphone)
       const l = document.createElement("span"); l.className = "lock"; l.textContent = "🔒"; b.append(l);
       b.title = "Verrouillé sur un autre appareil : toucher deux fois pour le reprendre ici";
@@ -588,7 +682,7 @@ function showWho() {
   $("who-admin").hidden = isAdmin() || !cfg.adminHash;
   if (Object.keys(riders).some(lockedByOther) && !isAdmin()) {
     const h = document.createElement("p"); h.className = "hint who-hint";
-    h.textContent = "🔒 Prénom utilisé sur un autre appareil. C'est le vôtre (nouveau téléphone) ? Demandez à un administrateur de le libérer dans « Réglages ».";
+    h.textContent = "🔒 Prénom utilisé sur un autre appareil. C'est le vôtre ? Ouvrez votre lien personnel (bouton « Mon lien perso » sur votre autre appareil), ou demandez à un administrateur de le libérer.";
     list.append(h);
   }
   if (!list.children.length) { const e = document.createElement("span"); e.className = "empty"; e.textContent = "Personne dans le groupe pour l'instant. Ajoutez votre prénom."; list.append(e); }
@@ -599,10 +693,19 @@ const lockedByOther = (id) => !!(riders[id]?.uid && store && riders[id].uid !== 
 /** Reprend une fiche existante sur cet appareil ; une fiche libre est d'abord verrouillée à son nom. */
 async function claim(id, force = false) {
   const st = $("who-status");
+  if (claiming) return;
   if (!riders[id].uid || force) {
+    claiming = true;
     st.className = "status"; st.textContent = "Un instant…";
-    try { const r = riders[id]; await store.saveRider(id, { name: r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], updatedAt: Date.now() }); }
+    try {
+      const r = riders[id], pk = newPersonalKey();
+      const data = { name: r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], kmArch: Number(r.kmArch) || 0, ownerHash: await sha256hex(pk), updatedAt: Date.now() };
+      await store.saveRider(id, data);
+      ls.set(pkKey(id), pk);
+      riders = { ...riders, [id]: { ...data, uid: store.uid } };
+    }
     catch (err) { st.className = "status err"; st.textContent = `Impossible de prendre ce prénom : ${explain(err)}`; console.error(err); return; }
+    finally { claiming = false; }
     st.textContent = "";
   }
   ls.set(`velotaf:me:${code}`, id); ls.set(`velotaf:name:${code}`, riders[id]?.name || "");
@@ -640,7 +743,9 @@ $("who-form").addEventListener("submit", async (e) => {
   joining = true; const btn = $("who-form").querySelector("button"); btn.disabled = true; st.textContent = "Inscription…";
   const id = randomId(16);
   try {
-    await store.saveRider(id, { name, days: {}, posts: [], updatedAt: Date.now() });
+    const pk = newPersonalKey();
+    await store.saveRider(id, { name, days: {}, posts: [], kmArch: 0, ownerHash: await sha256hex(pk), updatedAt: Date.now() });
+    ls.set(pkKey(id), pk);
     ls.set(`velotaf:me:${code}`, id); ls.set(`velotaf:name:${code}`, name);
     $("who-name").value = ""; st.textContent = "";
     enterMain(id);
@@ -654,7 +759,8 @@ function enterMain(id) {
   // Le lien contient la clé d'accès : on ne l'affiche pas en entier à l'écran
   $("share-link").textContent = `${location.host}${location.pathname}#cle=••••••`;
   show("view-main");
-  render();
+  showTab(tab);
+  ensurePersonalKey();
   if (ls.get(`velotaf:firstrun:${code}`)) { ls.del(`velotaf:firstrun:${code}`); openConfig(); }
 }
 
@@ -713,6 +819,9 @@ $("lock-form").addEventListener("submit", async (e) => {
   const st = $("lock-status"), btn = $("lock-form").querySelector("button");
   const pass = $("lock-pass").value;
   if (!pass.trim()) { st.className = "status err"; st.textContent = "Entrez le code d'accès."; return; }
+  // Un lien d'invitation ou un lien personnel collé ici fonctionne aussi
+  const pasted = parseLink(pass.trim().replace(/^[^#]*/, ""));
+  if (pasted && KEY_RE.test(pasted.key)) { $("lock-pass").value = ""; history.replaceState(null, "", location.pathname + pass.trim().replace(/^[^#]*/, "")); boot(); return; }
   st.className = "status"; st.textContent = "Vérification…"; btn.disabled = true;
   try {
     const key = await deriveKey(pass);
@@ -730,8 +839,68 @@ $("btn-logout").addEventListener("click", () => {
   if (!b.dataset.confirm) { b.dataset.confirm = "1"; b.textContent = "Confirmer : quitter le groupe sur cet appareil ?"; setTimeout(() => { delete b.dataset.confirm; b.textContent = "Quitter le groupe sur cet appareil"; }, 4000); return; }
   clearTimeout(timer); flush();
   for (const k of ["me", "name", "firstrun"]) ls.del(`velotaf:${k}:${code}`);
+  for (const k of Object.keys(localStorage)) if (k.startsWith(`velotaf:pk:${code}:`)) ls.del(k);
+  history.replaceState(null, "", location.pathname); meId = null;
   ls.del("velotaf:key"); delete b.dataset.confirm; b.textContent = "Quitter le groupe sur cet appareil";
   boot();
+});
+
+// ---------- Lien personnel ----------
+// Chaque fiche porte l'empreinte (ownerHash) d'une clé personnelle gardée sur l'appareil de son propriétaire.
+// Le lien personnel la transporte : ouvert sur un autre appareil (ou l'icône de l'écran d'accueil de l'iPhone,
+// qui a sa propre mémoire), il reprend le prénom sans passer par un administrateur.
+const pkKey = (id) => `velotaf:pk:${code}:${id}`;
+const newPersonalKey = () => randomId(24);
+function parseLink(hash) {
+  const m = String(hash || "").match(/^#cle=([0-9a-f]+)(?:&moi=([A-Za-z0-9]{8,40})\.([A-Za-z0-9]{16,64}))?$/);
+  return m ? { key: m[1], me: m[2] ? { id: m[2], pk: m[3] } : null } : null;
+}
+const personalLink = () => `${location.origin}${location.pathname}#cle=${secret}&moi=${meId}.${ls.get(pkKey(meId))}`;
+
+/** Garde dans la barre d'adresse le lien personnel : un favori ou l'icône de l'écran d'accueil le retiennent. */
+function syncAddress() {
+  const pk = meId && ls.get(pkKey(meId));
+  const want = pk ? `#cle=${secret}&moi=${meId}.${pk}` : "";
+  if (location.hash !== want) history.replaceState(null, "", location.pathname + want);
+}
+
+/** Ma fiche n'a pas encore de clé personnelle (ou elle est sur un autre appareil) : on en crée une. */
+async function ensurePersonalKey() {
+  const r = riders[meId]; if (!r || lockedByOther(meId)) return;
+  const pk = ls.get(pkKey(meId));
+  if (pk && r.ownerHash && (await sha256hex(pk)) === r.ownerHash) { syncAddress(); return; }
+  const fresh = newPersonalKey();
+  ls.set(pkKey(meId), fresh);
+  stage({ ...myDoc(), ownerHash: await sha256hex(fresh) }, true);
+  syncAddress();
+}
+
+/** Reprend sur cet appareil une fiche verrouillée ailleurs, grâce à la clé personnelle. */
+let claiming = false; // une reprise de prénom en cours : les mises à jour intermédiaires ne doivent rien relancer
+async function reclaim(id) {
+  if (claiming) return;
+  const pk = ls.get(pkKey(id)), r = riders[id];
+  claiming = true;
+  try {
+    if (!r.ownerHash || (await sha256hex(pk)) !== r.ownerHash) throw new Error("ce lien personnel n'est plus valable (un nouveau a été créé, ou le prénom a été libéré)");
+    await store.claimRider(id, pk);
+    await store.saveRider(id, { ...r, updatedAt: Date.now() });
+    riders = { ...riders, [id]: { ...r, uid: store.uid } };
+    ls.set(`velotaf:me:${code}`, id); ls.set(`velotaf:name:${code}`, r.name || "");
+    claiming = false; enterMain(id);
+  } catch (err) {
+    claiming = false;
+    ls.del(pkKey(id)); ls.del(`velotaf:me:${code}`); showWho();
+    $("who-status").className = "status err"; $("who-status").textContent = `Impossible de reprendre votre prénom : ${explain(err)}`; console.warn(err);
+  }
+}
+
+$("btn-mylink").addEventListener("click", async () => {
+  const b = $("btn-mylink");
+  try { await navigator.clipboard.writeText(personalLink()); b.textContent = "Lien copié"; }
+  catch { syncAddress(); b.textContent = "Copiez l'adresse de la page"; }
+  $("mylink-hint").hidden = false;
+  setTimeout(() => { b.textContent = "Mon lien perso"; }, 2500);
 });
 
 // ---------- Démarrage ----------
@@ -741,8 +910,12 @@ async function boot() {
   $("config-panel").hidden = true;
   cfg = {}; riders = {}; groupLoaded = ridersLoaded = false; meId = null;
   // Lien d'invitation : la clé arrive après #cle= ; on la mémorise puis on l'efface de la barre d'adresse
-  const m = location.hash.match(/^#cle=([0-9a-f]+)$/);
-  if (m && KEY_RE.test(m[1])) ls.set("velotaf:key", m[1]);
+  // Lien personnel : #cle=…&moi=<fiche>.<clé personnelle> (prénom repris automatiquement sur cet appareil)
+  const m = parseLink(location.hash);
+  if (m && KEY_RE.test(m.key)) {
+    ls.set("velotaf:key", m.key);
+    if (m.me) { const loc = placeOfKey(m.key); ls.set(`velotaf:me:${loc}`, m.me.id); ls.set(`velotaf:pk:${loc}:${m.me.id}`, m.me.pk); }
+  }
   if (location.hash) history.replaceState(null, "", location.pathname);
   secret = ls.get("velotaf:key");
   renderConfig();
@@ -764,16 +937,20 @@ async function boot() {
   const ready = () => {
     if (!groupLoaded || !ridersLoaded) return;
     clearTimeout(slow);
+    if (claiming) return;
     reseal();
     if (isConfigured) banner(null); else demoBanner();
     if (meId && lockedByOther(meId)) {
       // Mon prénom a été libéré puis repris sur un autre appareil
+      const meIdWas = meId;
       clearTimeout(timer); pending = null; ls.del(`velotaf:me:${code}`); meId = null; showWho();
-      $("who-status").className = "status err"; $("who-status").textContent = "Votre prénom est maintenant utilisé sur un autre appareil. Choisissez ou ajoutez votre prénom.";
+      $("who-status").className = "status err";
+      $("who-status").textContent = ls.get(pkKey(meIdWas)) ? "Votre prénom a été ouvert sur un autre de vos appareils. Touchez-le pour le reprendre ici." : "Votre prénom est maintenant utilisé sur un autre appareil. Choisissez ou ajoutez votre prénom.";
       return;
     }
     if (meId) { render(); return; }
     const saved = ls.get(`velotaf:me:${code}`);
+    if (saved && riders[saved] && lockedByOther(saved) && ls.get(pkKey(saved))) { reclaim(saved); return; }
     if (saved && riders[saved] && !lockedByOther(saved)) { if (!riders[saved].uid) claim(saved); else enterMain(saved); }
     else if (!$("view-who").hidden) showWho();
     else showWho();

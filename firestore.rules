@@ -64,7 +64,16 @@ service cloud.firestore {
     }
 
     function validRider(d) {
-      return sealed(d, ['v', 'enc', 'uid'], 60000) || clearRider(d);
+      return (sealed(d, ['v', 'enc', 'uid', 'ownerHash'], 60000)
+          && (!('ownerHash' in d) || (d.ownerHash is string && d.ownerHash.matches('^[0-9a-f]{64}$'))))
+        || clearRider(d);
+    }
+
+    // Lien personnel : la fiche garde l'empreinte (ownerHash) d'une clé connue de son propriétaire.
+    // Un appareil qui la prouve (document /riders/{id}/claims/{son uid}, illisible) peut reprendre la fiche.
+    function riderProven(code, riderId) {
+      return 'ownerHash' in resource.data
+        && proofOk(get(/databases/$(database)/documents/groups/$(code)/riders/$(riderId)/claims/$(request.auth.uid)).data.proof, resource.data.ownerHash);
     }
 
     // Administrateur du groupe (liste `admins` du document du groupe).
@@ -126,9 +135,18 @@ service cloud.firestore {
           && (
             (!('uid' in resource.data) && request.resource.data.get('uid', '') == request.auth.uid)
             || (resource.data.get('uid', '') == request.auth.uid && request.resource.data.get('uid', '') == request.auth.uid)
+            || (riderProven(code, riderId) && request.resource.data.get('uid', '') == request.auth.uid)
             || isGroupAdmin(code)
           );
         allow delete: if false;
+
+        match /claims/{uid} {
+          allow read, delete: if false;
+          allow create, update: if signedIn() && validCode(code) && uid == request.auth.uid
+            && request.resource.data.keys().hasOnly(['proof'])
+            && proofOk(request.resource.data.proof,
+                 get(/databases/$(database)/documents/groups/$(code)/riders/$(riderId)).data.get('ownerHash', ''));
+        }
       }
     }
   }

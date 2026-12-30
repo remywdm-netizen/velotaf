@@ -56,9 +56,16 @@ button { cursor: pointer; }
 .banner strong { color: var(--ink); }
 .banner.err { color: var(--warn); border-color: var(--warn); }
 
-.cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 20px; }
-@media (max-width: 820px) { .cols { grid-template-columns: minmax(0, 1fr); } }
-.stack { display: grid; gap: 20px; min-width: 0; }
+/* Onglets Trajet / Semaine / Discussion */
+.tabs { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 16px; padding: 4px;
+  border-radius: 14px; background: var(--soft); box-shadow: 0 1px 0 rgba(0,0,0,.04); }
+.tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 0; border-radius: 10px;
+  background: transparent; color: inherit; font: inherit; font-weight: 600; font-size: .95rem; cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--lane); color: var(--lane-ink); }
+.tab:focus-visible { outline: 3px solid var(--vest); outline-offset: 1px; }
+.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--vest); color: #10221c; font-size: .75rem; font-weight: 800;
+  display: inline-flex; align-items: center; justify-content: center; }
+.pane { display: grid; gap: 20px; min-width: 0; margin-top: 16px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 14px; min-width: 0; }
 .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
@@ -186,3 +193,25 @@ footer a { color: inherit; }
 .acode code { font-size: 1.05rem; padding: 6px 10px; border-radius: 8px; background: var(--soft); letter-spacing: .04em; user-select: all; }
 .devinfo { display: grid; gap: 8px; margin: 12px auto 0; max-width: 520px; text-align: left; padding: 12px; border-radius: 12px; background: var(--soft); }
 .devinfo code { word-break: break-all; font-size: .85rem; }
+.mylink-hint { flex-basis: 100%; margin: 0; }
+
+/* Badges de récompense */
+.medals { display: flex; gap: 14px; flex-wrap: wrap; }
+.medal { width: 72px; height: 72px; border-radius: 50%; display: grid; place-content: center; text-align: center; line-height: 1;
+  border: 3px dashed var(--line); color: var(--muted, #6b7d77); background: var(--soft); opacity: .7; }
+.medal strong { font-family: "Barlow Condensed", sans-serif; font-size: 1.5rem; font-weight: 800; }
+.medal small { font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; }
+.medal.earned { opacity: 1; border-style: solid; color: #1d1405; box-shadow: inset 0 -4px 0 rgba(0,0,0,.15), 0 2px 6px rgba(0,0,0,.15); }
+.medal.earned.bronze { background: radial-gradient(circle at 35% 30%, #f3c79b, #c77b3a 70%); border-color: #9c5a24; }
+.medal.earned.argent { background: radial-gradient(circle at 35% 30%, #ffffff, #b9c2c7 70%); border-color: #808b91; }
+.medal.earned.or { background: radial-gradient(circle at 35% 30%, #fff3a6, #e2b322 70%); border-color: #a77d0a; }
+.progress { height: 8px; border-radius: 999px; background: var(--soft); overflow: hidden; }
+.progress .bar { height: 100%; width: 0; background: var(--lane); border-radius: inherit; transition: width .4s; }
+.bravo { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--vest); color: #10221c; font-weight: 700; }
+.group-medals { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.group-medals li { display: flex; align-items: center; gap: 8px; }
+.group-medals .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-medals .mini { display: inline-flex; gap: 3px; }
+.group-medals .dot { min-width: 26px; height: 22px; padding: 0 4px; border-radius: 999px; font-size: .68rem; font-weight: 800; display: inline-grid; place-content: center; color: #1d1405; }
+.group-medals .dot.bronze { background: #d99257; } .group-medals .dot.argent { background: #c9d1d5; } .group-medals .dot.or { background: #f0c63a; }
+.group-medals .km { min-width: 64px; text-align: right; font-size: .85rem; }

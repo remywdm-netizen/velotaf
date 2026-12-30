@@ -11,6 +11,7 @@
 //   onRiders(cb)               -> fonction de désabonnement ; cb({ id: objet })
 //   getRiders()                -> Promise<{ id: objet }>
 //   claimAdmin(proof)          -> Promise ; devient administrateur grâce au code administrateur
+//   claimRider(id, proof)      -> Promise ; prouve la propriété d'une fiche (lien personnel) pour la reprendre
 //   saveRider(id, data, opts)  -> Promise ; opts.owner : appareil propriétaire de la fiche
 //                                 (absent = cet appareil, null = fiche libre, sinon l'uid d'un autre appareil :
 //                                  réservé aux administrateurs). Seul le propriétaire peut modifier une fiche verrouillée.
@@ -21,7 +22,7 @@
 // Firebase ne stocke qu'un bloc illisible, plus les identifiants anonymes des administrateurs et des appareils,
 // dont les règles de sécurité ont besoin.
 
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=9";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=11";
 
 // SDK Firebase : version 10.12.2, copiée dans vendor/firebase.
 
@@ -67,7 +68,10 @@ async function encrypted(raw, secret) {
   };
   const readRider = async (id, r) => {
     if (typeof r.enc !== "string") return { ...r, _clear: true };
-    try { const d = await open(r.enc, `cycliste:${id}`); return r.uid ? { ...d, uid: r.uid } : d; } catch { return null; }
+    try {
+      const d = await open(r.enc, `cycliste:${id}`);
+      return { ...d, ...(r.uid ? { uid: r.uid } : {}), ...(r.ownerHash ? { ownerHash: r.ownerHash } : {}) };
+    } catch { return null; }
   };
   const readRiders = async (all) => {
     const out = {};
@@ -76,7 +80,7 @@ async function encrypted(raw, secret) {
   };
   // Les notifications arrivent dans l'ordre, le déchiffrement est asynchrone : on ignore un résultat dépassé.
   const ordered = (read, cb) => { let n = 0; return (v) => { const mine = ++n; read(v).then((d) => { if (mine === n) cb(d); }); }; };
-  const strip = ({ _clear, uid, admins, adminHash, ...rest }) => rest;
+  const strip = ({ _clear, uid, admins, adminHash, ownerHash, ...rest }) => rest;
 
   return {
     kind: raw.kind,
@@ -89,7 +93,10 @@ async function encrypted(raw, secret) {
     onGroup(cb, onErr) { return raw.onGroup(ordered(readGroup, cb), onErr); },
     onRiders(cb, onErr) { return raw.onRiders(ordered(readRiders, cb), onErr); },
     async getRiders() { return readRiders(await raw.getRiders()); },
-    async saveRider(id, data, opts) { return raw.saveRider(id, { v: 1, enc: await seal(strip(data), `cycliste:${id}`) }, opts); },
+    async saveRider(id, data, opts) {
+      return raw.saveRider(id, { v: 1, enc: await seal(strip(data), `cycliste:${id}`), ...(data.ownerHash ? { ownerHash: data.ownerHash } : {}) }, opts);
+    },
+    claimRider: (id, proof) => raw.claimRider(id, proof),
   };
 }
 
@@ -146,6 +153,7 @@ async function firebaseStore(code) {
     },
     // La preuve est déposée dans un document illisible par les appareils ; les règles vérifient
     // qu'elle correspond à l'empreinte adminHash du groupe avant d'accepter l'ajout aux administrateurs.
+    claimRider(id, proof) { return setDoc(doc(ridersRef, id, "claims", uid), { proof }); },
     async claimAdmin(proof) {
       await setDoc(doc(fs, "groups", code, "claims", uid), { proof });
       await updateDoc(groupRef, { admins: arrayUnion(uid) });
@@ -178,6 +186,11 @@ function localStore(code) {
     onGroup(cb) { groupCbs.add(cb); queueMicrotask(() => cb(read().group)); return () => groupCbs.delete(cb); },
     onRiders(cb) { riderCbs.add(cb); queueMicrotask(() => cb({ ...read().riders })); return () => riderCbs.delete(cb); },
     async getRiders() { return { ...read().riders }; },
+    async claimRider(id, proof) {
+      const v = read(), r = v.riders[id];
+      if (!r || !r.ownerHash || (await sha256hex(proof)) !== r.ownerHash) throw Object.assign(new Error("lien personnel refusé"), { code: "permission-denied" });
+      v.claims = { ...(v.claims || {}), [`${id}:${uid}`]: r.ownerHash }; write(v);
+    },
     async claimAdmin(proof) {
       const v = read();
       if (!v.group || !v.group.adminHash || (await sha256hex(proof)) !== v.group.adminHash)
@@ -191,7 +204,8 @@ function localStore(code) {
       const v = read(), old = v.riders[id];
       // Mêmes contrôles que les règles Firestore : fiche verrouillée par un autre appareil, ou attribuée à un autre
       const admin = !!(v.group && Array.isArray(v.group.admins) && v.group.admins.includes(uid));
-      if (!admin && ((old && old.uid && old.uid !== uid) || (owner && owner !== uid) || (!old && owner !== uid)))
+      const proven = !!(old && old.ownerHash && owner === uid && (v.claims || {})[`${id}:${uid}`] === old.ownerHash);
+      if (!admin && !proven && ((old && old.uid && old.uid !== uid) || (owner && owner !== uid) || (!old && owner !== uid)))
         throw Object.assign(new Error("fiche verrouillée par un autre appareil"), { code: "permission-denied" });
       v.riders[id] = owner ? { ...rest, uid: owner } : rest; write(v);
     },

@@ -110,6 +110,16 @@ python3 -m http.server 8000
 
 Pour ne garder qu'un groupe, la console Firebase permet de supprimer à la main un groupe créé par erreur.
 
+## Utilisation
+
+- Trois onglets : **Trajet** (prochain trajet, statistiques du mois, récompenses, itinéraire), **Semaine** (grille
+  des 7 jours, toucher une case pour régler ses horaires) et **Discussion** (annonces effacées au bout de 2 h ;
+  une pastille compte les nouveaux messages).
+- **Badges de récompense** à 100, 500 et 1 000 km parcourus. Chaque aller ou retour coché compte la distance du
+  groupe (réglage « Distance aller »). Les trajets de plus de 35 jours restent comptés dans le total.
+- **iPhone, écran d'accueil** : ouvrez le planning (après avoir choisi votre prénom), puis Partager → « Sur l'écran
+  d'accueil ». Si l'icône demande le code, collez votre lien personnel dans le champ.
+
 ## Fichiers
 
 | Fichier | Rôle |
@@ -118,6 +128,7 @@ Pour ne garder qu'un groupe, la console Firebase permet de supprimer à la main 
 | `style.css` | Mise en forme (clair et sombre) |
 | `app.js` | Logique : planning, annonces, statistiques, réglages |
 | `groupe.js` | Paramètres du code d'accès (sel, nombre de tours) et ancien emplacement du groupe |
+| `demarrage.js` | Message d'aide si le site ne démarre pas (au lieu d'une page vide) |
 | `store.js` | Accès aux données (Firestore, ou navigateur en mode démo) |
 | `firebase-config.js` | Configuration Firebase à remplir |
 | `firestore.rules` | Règles de sécurité à coller dans la console Firebase |
@@ -136,6 +147,10 @@ Pour ne garder qu'un groupe, la console Firebase permet de supprimer à la main 
   (les règles Firebase le vérifient). Sur un autre appareil, le prénom apparaît avec un cadenas 🔒.
 - Si quelqu'un change de téléphone (ou vide son navigateur), un administrateur ouvre **Réglages → Prénoms
   verrouillés → Libérer** ; la personne rouvre le lien d'invitation et reprend son prénom, avec ses trajets.
+- **Lien personnel** (bouton « Mon lien perso ») : il ouvre le groupe à votre nom sur un autre appareil, sans
+  administrateur. La barre d'adresse le contient pendant que vous êtes dans le planning : c'est ce qui permet à
+  l'icône de l'écran d'accueil de l'iPhone (qui a sa propre mémoire, séparée de Safari) de vous reconnaître.
+  Ne le partagez pas. Firebase ne garde que son empreinte.
 - **Code administrateur** : créé avec le groupe (et remplaçable dans Réglages), il n'est affiché qu'une fois.
   Sur un nouveau téléphone, l'administrateur ouvre le lien d'invitation, touche « Administrateur sur un nouvel
   appareil ? », saisit le code, puis touche deux fois son prénom 🔒 pour le reprendre. Firebase ne garde que

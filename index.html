@@ -13,8 +13,8 @@
 <meta name="theme-color" content="#1f6f5c">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="fonts/fonts.css?v=9">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="fonts/fonts.css?v=11">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 <div class="wrap">
@@ -45,7 +45,7 @@
     <h2 id="lock-h">Accès au groupe</h2>
     <p class="lead">Le planning du groupe est protégé. Entrez le code d'accès que l'organisateur vous a donné, ou ouvrez le lien d'invitation qu'il vous a envoyé.</p>
     <form class="form card" id="lock-form">
-      <label class="field"><span class="label">Code d'accès</span><input id="lock-pass" type="password" autocomplete="current-password" maxlength="100" required></label>
+      <label class="field"><span class="label">Code d'accès (ou collez votre lien)</span><input id="lock-pass" type="password" autocomplete="current-password" maxlength="400" required></label>
       <button class="primary" type="submit">Entrer</button>
       <span class="status" id="lock-status"></span>
     </form>
@@ -140,10 +140,17 @@
       <span class="spacer"></span>
       <span class="hint">Vous êtes <strong id="me-name"></strong></span>
       <button class="ghost small" type="button" id="btn-switch">Changer</button>
+      <button class="ghost small" type="button" id="btn-mylink">Mon lien perso</button>
+      <p class="hint mylink-hint" id="mylink-hint" hidden>Votre lien personnel ouvre le groupe <strong>à votre nom</strong> sur un autre appareil. Pour l'icône de l'écran d'accueil de l'iPhone, ajoutez-la depuis cette page : elle garde ce lien. Ne le partagez pas : envoyez aux collègues le lien d'invitation.</p>
     </div>
 
-    <div class="cols">
-      <div class="stack">
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button class="tab" type="button" role="tab" id="tab-trajet" aria-controls="pane-trajet" aria-selected="true">Trajet</button>
+      <button class="tab" type="button" role="tab" id="tab-semaine" aria-controls="pane-semaine" aria-selected="false">Semaine</button>
+      <button class="tab" type="button" role="tab" id="tab-discussion" aria-controls="pane-discussion" aria-selected="false">Discussion <span class="badge" id="unread" hidden></span></button>
+    </nav>
+
+    <div class="pane" id="pane-trajet" role="tabpanel" aria-labelledby="tab-trajet">
         <section class="panel" aria-labelledby="today-h">
           <div class="panel-head">
             <h2 id="today-h">Le prochain trajet</h2>
@@ -187,6 +194,34 @@
           </div>
         </section>
 
+        <section class="panel" aria-labelledby="stats-h">
+          <div class="panel-head"><h2 id="stats-h">Ce mois-ci</h2></div>
+          <div class="stats">
+            <div class="stat"><div class="label">Trajets</div><div class="n" id="s-trips">0</div></div>
+            <div class="stat"><div class="label">Km roulés</div><div class="n" id="s-km">0</div></div>
+            <div class="stat"><div class="label">CO₂ évité</div><div class="n" id="s-co2">0</div></div>
+          </div>
+          <p class="hint">Trajets cochés depuis le 1er du mois, multipliés par la distance du groupe. CO₂ : 0,2 kg par km évité en voiture (ordre de grandeur ADEME).</p>
+        </section>
+
+        <section class="panel" id="rewards-panel" aria-labelledby="rewards-h" hidden>
+          <div class="panel-head"><h2 id="rewards-h">Récompenses</h2><span class="hint">Vous : <strong class="mono" id="my-km">0</strong> km</span></div>
+          <p class="bravo" id="badge-bravo" hidden></p>
+          <div class="medals" id="my-medals"></div>
+          <div class="progress" aria-hidden="true"><div class="bar" id="badge-bar"></div></div>
+          <p class="hint" id="next-badge"></p>
+          <h3 class="label">Le groupe</h3>
+          <ul class="group-medals" id="group-medals"></ul>
+          <p class="hint">Chaque aller ou retour coché compte la distance du groupe, jusqu'à aujourd'hui.</p>
+        </section>
+
+        <section class="panel" id="route-panel" hidden aria-labelledby="route-h">
+          <div class="panel-head"><h2 id="route-h">Itinéraire</h2></div>
+          <div class="route" id="route-text"></div>
+        </section>
+    </div>
+
+    <div class="pane" id="pane-semaine" role="tabpanel" aria-labelledby="tab-semaine" hidden>
         <section class="panel" aria-labelledby="week-h">
           <div class="panel-head">
             <h2 id="week-h">La semaine</h2>
@@ -214,11 +249,11 @@
           </div>
           <p class="hint">Touchez une de vos cases pour choisir aller et retour, vos horaires et votre point de départ ce jour-là. Une heure à côté du A ou du R indique un horaire différent de l'habituel ; un point (•) un autre lieu de départ.</p>
         </section>
-      </div>
+    </div>
 
-      <div class="stack">
+    <div class="pane" id="pane-discussion" role="tabpanel" aria-labelledby="tab-discussion" hidden>
         <section class="panel" aria-labelledby="feed-h">
-          <div class="panel-head"><h2 id="feed-h">Annonces</h2><span class="hint">Effacées au bout de 2 h</span></div>
+          <div class="panel-head"><h2 id="feed-h">Discussion</h2><span class="hint">Effacées au bout de 2 h</span></div>
           <div class="quick" id="quick">
             <button type="button" data-msg="J'ai 5 min de retard, partez sans moi si besoin">5 min de retard</button>
             <button type="button" data-msg="Crevaison, je vous rejoins plus tard" data-alert="1">Crevaison</button>
@@ -231,22 +266,6 @@
           </form>
           <ul class="feed" id="feed"></ul>
         </section>
-
-        <section class="panel" aria-labelledby="stats-h">
-          <div class="panel-head"><h2 id="stats-h">Ce mois-ci</h2></div>
-          <div class="stats">
-            <div class="stat"><div class="label">Trajets</div><div class="n" id="s-trips">0</div></div>
-            <div class="stat"><div class="label">Km roulés</div><div class="n" id="s-km">0</div></div>
-            <div class="stat"><div class="label">CO₂ évité</div><div class="n" id="s-co2">0</div></div>
-          </div>
-          <p class="hint">Trajets cochés depuis le 1er du mois, multipliés par la distance du groupe. CO₂ : 0,2 kg par km évité en voiture (ordre de grandeur ADEME).</p>
-        </section>
-
-        <section class="panel" id="route-panel" hidden aria-labelledby="route-h">
-          <div class="panel-head"><h2 id="route-h">Itinéraire</h2></div>
-          <div class="route" id="route-text"></div>
-        </section>
-      </div>
     </div>
   </div>
 
@@ -255,11 +274,11 @@
     <div><span class="label">Administrateur sur cet appareil</span> <strong id="di-admin"></strong></div>
     <div><span class="label">Identifiant de cet appareil</span> <code class="mono" id="di-uid"></code> <button class="ghost small" type="button" data-copy="di-uid">Copier</button></div>
     <div><span class="label">Document du groupe dans Firebase</span> <code class="mono" id="di-group"></code> <button class="ghost small" type="button" data-copy="di-group">Copier</button></div>
-    <div class="hint">Version 9</div>
+    <div class="hint">Version 11</div>
   </div>
 </footer>
 </div>
-<script src="demarrage.js?v=9"></script>
-<script type="module" src="app.js?v=9"></script>
+<script src="demarrage.js?v=11"></script>
+<script type="module" src="app.js?v=11"></script>
 </body>
 </html>

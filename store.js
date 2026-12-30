@@ -21,7 +21,7 @@
 // Firebase ne stocke qu'un bloc illisible, plus les identifiants anonymes des administrateurs et des appareils,
 // dont les règles de sécurité ont besoin.
 
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=8";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=9";
 
 // SDK Firebase : version 10.12.2, copiée dans vendor/firebase.
 

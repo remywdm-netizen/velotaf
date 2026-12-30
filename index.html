@@ -13,8 +13,8 @@
 <meta name="theme-color" content="#1f6f5c">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="fonts/fonts.css?v=8">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="fonts/fonts.css?v=9">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 <div class="wrap">
@@ -250,9 +250,16 @@
     </div>
   </div>
 
-  <footer>Vélotaf · le planning n'est visible qu'avec le code d'accès ou le lien d'invitation · <button class="linkbtn" type="button" id="btn-logout">Quitter le groupe sur cet appareil</button></footer>
+  <footer>Vélotaf · le planning n'est visible qu'avec le code d'accès ou le lien d'invitation · <button class="linkbtn" type="button" id="btn-logout">Quitter le groupe sur cet appareil</button> · <button class="linkbtn" type="button" id="btn-info">Infos de cet appareil</button>
+  <div class="devinfo" id="devinfo" hidden>
+    <div><span class="label">Administrateur sur cet appareil</span> <strong id="di-admin"></strong></div>
+    <div><span class="label">Identifiant de cet appareil</span> <code class="mono" id="di-uid"></code> <button class="ghost small" type="button" data-copy="di-uid">Copier</button></div>
+    <div><span class="label">Document du groupe dans Firebase</span> <code class="mono" id="di-group"></code> <button class="ghost small" type="button" data-copy="di-group">Copier</button></div>
+    <div class="hint">Version 9</div>
+  </div>
+</footer>
 </div>
-<script src="demarrage.js?v=8"></script>
-<script type="module" src="app.js?v=8"></script>
+<script src="demarrage.js?v=9"></script>
+<script type="module" src="app.js?v=9"></script>
 </body>
 </html>

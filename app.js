@@ -1,5 +1,5 @@
-import { openStore, isConfigured, sha256hex } from "./store.js?v=8";
-import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js?v=8";
+import { openStore, isConfigured, sha256hex } from "./store.js?v=9";
+import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js?v=9";
 
 const $ = (id) => document.getElementById(id);
 const DAYS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
@@ -813,6 +813,26 @@ function reseal() {
   }
   Promise.all(jobs).catch((err) => console.warn("Rechiffrement incomplet", err));
 }
+
+// Infos de cet appareil : pour dépanner un administrateur depuis la console Firebase
+function renderInfo(uid) {
+  $("di-admin").textContent = (code && uid && Array.isArray(cfg.admins) && cfg.admins.includes(uid)) ? "oui" : "non";
+  $("di-uid").textContent = uid || "(pas encore connecté)";
+  $("di-group").textContent = code ? `groups / ${code}` : "(aucun groupe sur cet appareil)";
+}
+$("btn-info").addEventListener("click", async () => {
+  const box = $("devinfo"); box.hidden = !box.hidden;
+  if (box.hidden) return;
+  let uid = store?.uid;
+  if (!uid) { try { uid = (await openStore("0".repeat(32))).uid; } catch {} }
+  renderInfo(uid);
+});
+$("devinfo").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-copy]"); if (!b) return;
+  const txt = $(b.dataset.copy).textContent.replace(/^groups \/ /, "");
+  try { await navigator.clipboard.writeText(txt); b.textContent = "Copié"; } catch { b.textContent = "Sélectionnez"; }
+  setTimeout(() => { b.textContent = "Copier"; }, 1800);
+});
 
 // Lien d'invitation ouvert alors que le site est déjà affiché
 window.addEventListener("hashchange", () => { if (/^#cle=/.test(location.hash)) boot(); });

@@ -184,3 +184,5 @@ footer a { color: inherit; }
 #cfg-locks .admin-opt .ghost, #cfg-locks .admin-opt .hint { margin-left: auto; }
 .acode { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .acode code { font-size: 1.05rem; padding: 6px 10px; border-radius: 8px; background: var(--soft); letter-spacing: .04em; user-select: all; }
+.devinfo { display: grid; gap: 8px; margin: 12px auto 0; max-width: 520px; text-align: left; padding: 12px; border-radius: 12px; background: var(--soft); }
+.devinfo code { word-break: break-all; font-size: .85rem; }

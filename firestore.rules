@@ -64,9 +64,21 @@ service cloud.firestore {
     }
 
     function validRider(d) {
-      return (sealed(d, ['v', 'enc', 'uid', 'ownerHash'], 60000)
-          && (!('ownerHash' in d) || (d.ownerHash is string && d.ownerHash.matches('^[0-9a-f]{64}$'))))
+      return (sealed(d, ['v', 'enc', 'uid', 'uids', 'ownerHash'], 60000)
+          && (!('ownerHash' in d) || (d.ownerHash is string && d.ownerHash.matches('^[0-9a-f]{64}$')))
+          && (!('uids' in d) || (d.uids is list && d.uids.size() >= 1 && d.uids.size() <= 5)))
         || clearRider(d);
+    }
+
+    // Appareils liés à une fiche : liste `uids` (ancien format : un seul `uid`).
+    function owners(d) {
+      return 'uids' in d ? d.uids : ('uid' in d ? [d.uid] : []);
+    }
+
+    // Nouvelle liste d'appareils : contient cet appareil, et sinon seulement des appareils déjà liés.
+    function ownersGrowBySelf(code, riderId) {
+      return request.auth.uid in owners(request.resource.data)
+        && owners(request.resource.data).toSet().difference(owners(resource.data).toSet()).hasOnly([request.auth.uid]);
     }
 
     // Lien personnel : la fiche garde l'empreinte (ownerHash) d'une clé connue de son propriétaire.
@@ -81,11 +93,11 @@ service cloud.firestore {
       return request.auth.uid in get(/databases/$(database)/documents/groups/$(code)).data.get('admins', []);
     }
 
-    // Verrouillage des prénoms : une fiche porte l'uid de l'appareil qui l'a choisie (champ `uid`).
+    // Verrouillage des prénoms : une fiche porte les uid des appareils de son propriétaire (champ `uids`).
     // Chacun ne peut verrouiller une fiche qu'à son propre nom ; un administrateur peut libérer une fiche
     // (l'enregistrer sans uid) ou garder son propriétaire lors d'une reprise de données.
     function ownerOk(d, code) {
-      return ('uid' in d && d.uid == request.auth.uid) || isGroupAdmin(code);
+      return owners(d) == [request.auth.uid] || isGroupAdmin(code);
     }
 
     function clearRider(d) {
@@ -128,14 +140,14 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/groups/$(code))
           && validRider(request.resource.data)
           && ownerOk(request.resource.data, code);
-        // Modification : fiche libre (elle se verrouille alors sur cet appareil), ou fiche de cet appareil,
-        // ou administrateur.
+        // Modification : fiche libre (elle se verrouille alors sur cet appareil), ou fiche liée à cet appareil,
+        // ou appareil qui prouve la clé personnelle (il s'ajoute à la liste), ou administrateur.
         allow update: if signedIn() && validCode(code)
           && validRider(request.resource.data)
           && (
-            (!('uid' in resource.data) && request.resource.data.get('uid', '') == request.auth.uid)
-            || (resource.data.get('uid', '') == request.auth.uid && request.resource.data.get('uid', '') == request.auth.uid)
-            || (riderProven(code, riderId) && request.resource.data.get('uid', '') == request.auth.uid)
+            (owners(resource.data).size() == 0 && owners(request.resource.data) == [request.auth.uid])
+            || (request.auth.uid in owners(resource.data) && ownersGrowBySelf(code, riderId))
+            || (riderProven(code, riderId) && ownersGrowBySelf(code, riderId))
             || isGroupAdmin(code)
           );
         allow delete: if false;

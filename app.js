@@ -1,5 +1,5 @@
-import { openStore, isConfigured, sha256hex } from "./store.js?v=12";
-import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js?v=12";
+import { openStore, isConfigured, sha256hex, ownersOf } from "./store.js?v=13";
+import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js?v=13";
 
 const $ = (id) => document.getElementById(id);
 const DAYS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
@@ -378,7 +378,7 @@ function myDoc() {
   const cur = riders[meId] || {};
   return {
     name: cur.name || ls.get(`velotaf:name:${code}`) || "Cycliste", days: { ...(cur.days || {}) }, posts: (cur.posts || []).slice(),
-    ...(cur.ownerHash ? { ownerHash: cur.ownerHash } : {}), kmArch: Number(cur.kmArch) || 0,
+    ...(cur.ownerHash ? { ownerHash: cur.ownerHash } : {}), kmArch: Number(cur.kmArch) || 0, uids: ownersOf(cur),
   };
 }
 
@@ -540,16 +540,26 @@ $("btn-switch").addEventListener("click", () => { clearTimeout(timer); flush(); 
 /** Un groupe sans liste d'administrateurs (créé avant cette fonction) reste modifiable par tous. */
 function isAdmin() { return !!store && (!Array.isArray(cfg.admins) || cfg.admins.includes(store.uid)); }
 
+/** Administrateurs cochés, plus ceux qui ne correspondent à aucune fiche (appareil passé par le code administrateur). */
+function adminsFromForm() {
+  const boxes = [...$("cfg-admins").querySelectorAll("input")];
+  const listed = new Set(boxes.flatMap((c) => c.value.split(",")));
+  const checked = boxes.filter((c) => c.checked).flatMap((c) => c.value.split(","));
+  const others = (Array.isArray(cfg.admins) ? cfg.admins : []).filter((u) => !listed.has(u));
+  return [...new Set([store.uid, ...checked, ...others])].slice(0, 10);
+}
+
 function renderAdmins() {
   const box = $("cfg-admins"); box.replaceChildren();
   const admins = new Set(Array.isArray(cfg.admins) ? cfg.admins : [store.uid]);
-  const seen = new Set();
   Object.entries(riders).sort((a, b) => (a[1].name || "").localeCompare(b[1].name || "", "fr")).forEach(([id, r]) => {
-    if (!r.uid || seen.has(r.uid)) return; seen.add(r.uid);
+    const own = ownersOf(r); if (!own.length) return;
+    // Une personne peut avoir plusieurs appareils : la case les nomme tous administrateurs
     const lab = document.createElement("label"); lab.className = "admin-opt";
-    const cb = document.createElement("input"); cb.type = "checkbox"; cb.value = r.uid; cb.checked = admins.has(r.uid);
-    if (r.uid === store.uid) { cb.checked = true; cb.disabled = true; }
-    const s = document.createElement("span"); s.textContent = r.uid === store.uid ? `${r.name || "Moi"} (vous)` : (r.name || "Cycliste");
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.value = own.join(","); cb.checked = own.some((u) => admins.has(u));
+    const mine = own.includes(store.uid);
+    if (mine) { cb.checked = true; cb.disabled = true; }
+    const s = document.createElement("span"); s.textContent = mine ? `${r.name || "Moi"} (vous)` : (r.name || "Cycliste");
     lab.append(cb, avatar(r.name), s); box.append(lab);
   });
 }
@@ -561,12 +571,12 @@ function renderLocks() {
     const r = riders[id], row = document.createElement("div"); row.className = "admin-opt";
     const s = document.createElement("span"); s.textContent = r.name || "Cycliste";
     row.append(avatar(r.name), s);
-    if (r.uid) {
+    if (ownersOf(r).length) {
       const b = document.createElement("button"); b.type = "button"; b.className = "ghost small"; b.textContent = "Libérer";
       b.addEventListener("click", async () => {
         if (!b.dataset.confirm) { b.dataset.confirm = "1"; b.textContent = "Confirmer ?"; setTimeout(() => { delete b.dataset.confirm; b.textContent = "Libérer"; }, 4000); return; }
         b.disabled = true; b.textContent = "…";
-        try { const { ownerHash: _h, ...rest } = r; await store.saveRider(id, { ...rest, updatedAt: Date.now() }, { owner: null }); }
+        try { const { ownerHash: _h, ...rest } = r; await store.saveRider(id, { ...rest, updatedAt: Date.now() }, { owners: [] }); }
         catch (err) { b.disabled = false; b.textContent = "Libérer"; $("cfg-status").className = "status err"; $("cfg-status").textContent = `Impossible de libérer : ${explain(err)}`; }
       });
       row.append(b);
@@ -620,7 +630,7 @@ $("cfg-form").addEventListener("submit", async (e) => {
     aller: $("cfg-aller").value, retour: $("cfg-retour").value,
     km: Math.min(200, Math.max(0, Number($("cfg-km").value) || 0)),
     dest: $("cfg-dest").value.trim(), route: $("cfg-route").value.trim(), createdAt: cfg.createdAt || Date.now(),
-    admins: [...new Set([store.uid, ...[...$("cfg-admins").querySelectorAll("input:checked")].map((c) => c.value)])].slice(0, 10),
+    admins: adminsFromForm(),
     ...(cfg.adminHash ? { adminHash: cfg.adminHash } : {}),
   };
   const st = $("cfg-status"); st.className = "status"; st.textContent = "Enregistrement…";
@@ -688,13 +698,13 @@ function showWho() {
   if (!list.children.length) { const e = document.createElement("span"); e.className = "empty"; e.textContent = "Personne dans le groupe pour l'instant. Ajoutez votre prénom."; list.append(e); }
 }
 /** Fiche verrouillée par un autre appareil que celui-ci. */
-const lockedByOther = (id) => !!(riders[id]?.uid && store && riders[id].uid !== store.uid);
+const lockedByOther = (id) => { const o = ownersOf(riders[id]); return !!(store && o.length && !o.includes(store.uid)); };
 
 /** Reprend une fiche existante sur cet appareil ; une fiche libre est d'abord verrouillée à son nom. */
 async function claim(id, force = false) {
   const st = $("who-status");
   if (claiming) return;
-  if (!riders[id].uid || force) {
+  if (!ownersOf(riders[id]).length || force) {
     claiming = true;
     st.className = "status"; st.textContent = "Un instant…";
     try {
@@ -702,7 +712,7 @@ async function claim(id, force = false) {
       const data = { name: r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], kmArch: Number(r.kmArch) || 0, ownerHash: await sha256hex(pk), updatedAt: Date.now() };
       await store.saveRider(id, data);
       ls.set(pkKey(id), pk);
-      riders = { ...riders, [id]: { ...data, uid: store.uid } };
+      riders = { ...riders, [id]: { ...data, uids: [store.uid] } };
     }
     catch (err) { st.className = "status err"; st.textContent = `Impossible de prendre ce prénom : ${explain(err)}`; console.error(err); return; }
     finally { claiming = false; }
@@ -800,15 +810,15 @@ async function createProtectedGroup(s, groupName, myName) {
 
   let meIdNew = null;
   for (const [id, r] of Object.entries(oldRiders)) {
-    const mine = r.uid && r.uid === s.uid;
+    const mine = ownersOf(r).includes(s.uid);
     if (mine) meIdNew = id;
-    await s.saveRider(id, { name: mine ? myName : r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], updatedAt: now }, { owner: r.uid || null });
+    await s.saveRider(id, { name: mine ? myName : r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], updatedAt: now }, { owners: ownersOf(r) });
   }
   if (!meIdNew) { meIdNew = randomId(16); await s.saveRider(meIdNew, { name: myName, days: {}, posts: [], updatedAt: now }); }
 
   if (old) {
     // Vide l'ancien emplacement : plus de prénoms, de trajets ni d'annonces lisibles sans code
-    for (const id of Object.keys(oldRiders)) await legacy.saveRider(id, { name: "—", days: {}, posts: [], updatedAt: now }, { owner: null });
+    for (const id of Object.keys(oldRiders)) await legacy.saveRider(id, { name: "—", days: {}, posts: [], updatedAt: now }, { owners: [] });
     await legacy.saveGroup({ ...base, name: "Groupe déplacé", createdAt: old.createdAt || now, admins: old.admins });
   }
   return meIdNew;
@@ -897,7 +907,7 @@ async function reclaim(id) {
     if (!r.ownerHash || (await sha256hex(pk)) !== r.ownerHash) throw new Error("ce lien personnel n'est plus valable (un nouveau a été créé, ou le prénom a été libéré)");
     await store.claimRider(id, pk);
     await store.saveRider(id, { ...r, updatedAt: Date.now() });
-    riders = { ...riders, [id]: { ...r, uid: store.uid } };
+    riders = { ...riders, [id]: { ...r, uids: [...ownersOf(r), store.uid].slice(-5) } };
     ls.set(`velotaf:me:${code}`, id); ls.set(`velotaf:name:${code}`, r.name || "");
     claiming = false; enterMain(id);
   } catch (err) {
@@ -963,7 +973,7 @@ async function boot() {
     if (meId) { render(); return; }
     const saved = ls.get(`velotaf:me:${code}`);
     if (saved && riders[saved] && lockedByOther(saved) && ls.get(pkKey(saved))) { reclaim(saved); return; }
-    if (saved && riders[saved] && !lockedByOther(saved)) { if (!riders[saved].uid) claim(saved); else enterMain(saved); }
+    if (saved && riders[saved] && !lockedByOther(saved)) { if (!ownersOf(riders[saved]).length) claim(saved); else enterMain(saved); }
     else if (!$("view-who").hidden) showWho();
     else showWho();
   };
@@ -998,7 +1008,7 @@ function reseal() {
   for (const [id, r] of Object.entries(riders)) {
     if (!r._clear || resealed.has(id) || id === pending?.id) continue;
     resealed.add(id);
-    jobs.push(store.saveRider(id, r, { owner: r.uid || null }));
+    jobs.push(store.saveRider(id, r, { owners: ownersOf(r) }));
   }
   Promise.all(jobs).catch((err) => console.warn("Rechiffrement incomplet", err));
 }

@@ -12,9 +12,9 @@
 //   getRiders()                -> Promise<{ id: objet }>
 //   claimAdmin(proof)          -> Promise ; devient administrateur grâce au code administrateur
 //   claimRider(id, proof)      -> Promise ; prouve la propriété d'une fiche (lien personnel) pour la reprendre
-//   saveRider(id, data, opts)  -> Promise ; opts.owner : appareil propriétaire de la fiche
-//                                 (absent = cet appareil, null = fiche libre, sinon l'uid d'un autre appareil :
-//                                  réservé aux administrateurs). Seul le propriétaire peut modifier une fiche verrouillée.
+//   saveRider(id, data, opts)  -> Promise ; la fiche est verrouillée sur une liste d'appareils (champ uids, 5 au plus).
+//                                 Sans opts.owners : les appareils déjà liés (data.uids) plus celui-ci.
+//                                 opts.owners = [] : fiche libre ; une autre liste : réservé aux administrateurs.
 
 //
 // Chiffrement : quand openStore reçoit la clé secrète du groupe, tout le contenu (nom du groupe, rendez-vous,
@@ -22,7 +22,7 @@
 // Firebase ne stocke qu'un bloc illisible, plus les identifiants anonymes des administrateurs et des appareils,
 // dont les règles de sécurité ont besoin.
 
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=12";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=13";
 
 // SDK Firebase : version 10.12.2, copiée dans vendor/firebase.
 
@@ -31,6 +31,13 @@ export const isConfigured = Boolean(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey &&
 export async function openStore(code, secret) {
   const raw = isConfigured ? await firebaseStore(code) : localStore(code);
   return secret ? await encrypted(raw, secret) : raw;
+}
+
+/** Appareils liés à une fiche (ancien format : un seul uid). */
+export const ownersOf = (r) => (Array.isArray(r?.uids) ? r.uids : r?.uid ? [r.uid] : []);
+function ownersFor(cur, uid, opts) {
+  if ("owners" in opts) return (opts.owners || []).slice(-5);
+  return [...new Set([...(cur || []).filter((u) => u !== uid), uid])].slice(-5);
 }
 
 // ---------- Chiffrement ----------
@@ -70,7 +77,8 @@ async function encrypted(raw, secret) {
     if (typeof r.enc !== "string") return { ...r, _clear: true };
     try {
       const d = await open(r.enc, `cycliste:${id}`);
-      return { ...d, ...(r.uid ? { uid: r.uid } : {}), ...(r.ownerHash ? { ownerHash: r.ownerHash } : {}) };
+      const uids = ownersOf(r);
+      return { ...d, ...(uids.length ? { uids } : {}), ...(r.ownerHash ? { ownerHash: r.ownerHash } : {}) };
     } catch { return null; }
   };
   const readRiders = async (all) => {
@@ -80,7 +88,7 @@ async function encrypted(raw, secret) {
   };
   // Les notifications arrivent dans l'ordre, le déchiffrement est asynchrone : on ignore un résultat dépassé.
   const ordered = (read, cb) => { let n = 0; return (v) => { const mine = ++n; read(v).then((d) => { if (mine === n) cb(d); }); }; };
-  const strip = ({ _clear, uid, admins, adminHash, ownerHash, ...rest }) => rest;
+  const strip = ({ _clear, uid, uids, admins, adminHash, ownerHash, ...rest }) => rest;
 
   return {
     kind: raw.kind,
@@ -94,7 +102,7 @@ async function encrypted(raw, secret) {
     onRiders(cb, onErr) { return raw.onRiders(ordered(readRiders, cb), onErr); },
     async getRiders() { return readRiders(await raw.getRiders()); },
     async saveRider(id, data, opts) {
-      return raw.saveRider(id, { v: 1, enc: await seal(strip(data), `cycliste:${id}`), ...(data.ownerHash ? { ownerHash: data.ownerHash } : {}) }, opts);
+      return raw.saveRider(id, { v: 1, enc: await seal(strip(data), `cycliste:${id}`), ...(data.ownerHash ? { ownerHash: data.ownerHash } : {}), uids: ownersOf(data) }, opts);
     },
     claimRider: (id, proof) => raw.claimRider(id, proof),
   };
@@ -147,9 +155,9 @@ async function firebaseStore(code) {
     },
     async getRiders() { const snap = await getDocs(ridersRef); const out = {}; snap.forEach((d) => { out[d.id] = d.data(); }); return out; },
     saveRider(id, data, opts = {}) {
-      const { uid: _drop, ...rest } = data;
-      const owner = "owner" in opts ? opts.owner : uid;
-      return setDoc(doc(ridersRef, id), owner ? { ...rest, uid: owner } : rest);
+      const { uid: _u, uids: cur, ...rest } = data;
+      const owners = ownersFor(cur, uid, opts);
+      return setDoc(doc(ridersRef, id), owners.length ? { ...rest, uids: owners } : rest);
     },
     // La preuve est déposée dans un document illisible par les appareils ; les règles vérifient
     // qu'elle correspond à l'empreinte adminHash du groupe avant d'accepter l'ajout aux administrateurs.
@@ -199,15 +207,18 @@ function localStore(code) {
       write(v);
     },
     async saveRider(id, data, opts = {}) {
-      const { uid: _drop, ...rest } = data;
-      const owner = "owner" in opts ? opts.owner : uid;
-      const v = read(), old = v.riders[id];
-      // Mêmes contrôles que les règles Firestore : fiche verrouillée par un autre appareil, ou attribuée à un autre
+      const { uid: _u, uids: cur, ...rest } = data;
+      const owners = ownersFor(cur, uid, opts);
+      const v = read(), old = v.riders[id], was = old ? ownersOf(old) : [];
+      // Mêmes contrôles que les règles Firestore
       const admin = !!(v.group && Array.isArray(v.group.admins) && v.group.admins.includes(uid));
-      const proven = !!(old && old.ownerHash && owner === uid && (v.claims || {})[`${id}:${uid}`] === old.ownerHash);
-      if (!admin && !proven && ((old && old.uid && old.uid !== uid) || (owner && owner !== uid) || (!old && owner !== uid)))
-        throw Object.assign(new Error("fiche verrouillée par un autre appareil"), { code: "permission-denied" });
-      v.riders[id] = owner ? { ...rest, uid: owner } : rest; write(v);
+      const proven = !!(old && old.ownerHash && (v.claims || {})[`${id}:${uid}`] === old.ownerHash);
+      const subset = owners.includes(uid) && owners.every((u) => u === uid || was.includes(u));
+      const ok = admin || (!old ? owners.length === 1 && owners[0] === uid
+        : !was.length ? owners.length === 1 && owners[0] === uid
+        : (was.includes(uid) || proven) && subset);
+      if (!ok) throw Object.assign(new Error("fiche verrouillée par un autre appareil"), { code: "permission-denied" });
+      v.riders[id] = owners.length ? { ...rest, uids: owners } : rest; write(v);
     },
   };
 }

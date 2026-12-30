@@ -81,6 +81,12 @@
       <button class="primary" type="submit">C'est moi</button>
     </form>
     <span class="status" id="who-status"></span>
+    <button class="linkbtn" type="button" id="who-admin">Administrateur sur un nouvel appareil ?</button>
+    <form class="composer" id="admin-form" hidden>
+      <input id="admin-code" maxlength="40" placeholder="Code administrateur" aria-label="Code administrateur" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      <button class="primary" type="submit">Valider</button>
+    </form>
+    <span class="status" id="admin-status"></span>
   </section>
 
   <!-- Réglages -->
@@ -102,6 +108,15 @@
         <legend class="label">Administrateurs</legend>
         <p class="hint">Eux seuls peuvent modifier ces réglages. Cochez un membre pour lui donner ce droit.</p>
         <div class="admin-list" id="cfg-admins"></div>
+      </fieldset>
+      <fieldset class="field admins">
+        <legend class="label">Code administrateur</legend>
+        <p class="hint" id="cfg-acode-info"></p>
+        <div class="acode" id="cfg-acode-box" hidden>
+          <code class="mono" id="cfg-acode"></code>
+          <button class="ghost small" type="button" id="cfg-acode-copy">Copier</button>
+        </div>
+        <button class="ghost small" type="button" id="cfg-acode-new">Créer un code administrateur</button>
       </fieldset>
       <fieldset class="field admins">
         <legend class="label">Prénoms verrouillés</legend>

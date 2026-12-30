@@ -1,4 +1,4 @@
-import { openStore, isConfigured } from "./store.js";
+import { openStore, isConfigured, sha256hex } from "./store.js";
 import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js";
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +29,15 @@ export function nextRideDay(now, retour, hasRiders = () => false) {
   return d;
 }
 const someoneRides = (date) => Object.keys(riders).some((u) => { const x = dayOf(u, date); return x && (x.aller || x.retour); });
+
+/** Code administrateur : 20 caractères faciles à recopier (≈ 100 bits), affiché par groupes de 4. */
+const ACODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function newAdminCode() {
+  const bytes = new Uint8Array(20); crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => ACODE_ALPHABET[b % 32]).join("").replace(/(.{4})(?!$)/g, "$1-");
+}
+const normAdminCode = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+let freshAdminCode = null; // affiché une seule fois, juste après sa création
 
 function randomId(n) {
   const bytes = new Uint8Array(n); crypto.getRandomValues(bytes);
@@ -477,16 +486,43 @@ function renderLocks() {
   if (!ids.length) { const e = document.createElement("span"); e.className = "hint"; e.textContent = "Personne d'autre pour l'instant."; box.append(e); }
 }
 
+function renderAdminCode() {
+  const has = !!cfg.adminHash;
+  $("cfg-acode-info").textContent = freshAdminCode
+    ? "Notez ce code et gardez-le pour vous (gestionnaire de mots de passe, papier). Il n'est affiché qu'une fois. Sur un nouveau téléphone, il vous rend vos droits d'administrateur."
+    : has ? "Un code administrateur existe. Il permet de retrouver vos droits sur un nouveau téléphone (« Administrateur sur un nouvel appareil ? »). Perdu ? Remplacez-le."
+    : "Aucun code administrateur. Créez-en un : sans lui, changer de téléphone fait perdre les droits d'administrateur.";
+  $("cfg-acode-box").hidden = !freshAdminCode;
+  $("cfg-acode").textContent = freshAdminCode || "";
+  $("cfg-acode-new").textContent = has ? "Remplacer le code administrateur" : "Créer un code administrateur";
+}
+$("cfg-acode-new").addEventListener("click", async () => {
+  const b = $("cfg-acode-new"), st = $("cfg-status");
+  if (cfg.adminHash && !b.dataset.confirm) { b.dataset.confirm = "1"; b.textContent = "Confirmer : l'ancien code ne marchera plus"; setTimeout(() => { delete b.dataset.confirm; renderAdminCode(); }, 4000); return; }
+  delete b.dataset.confirm; b.disabled = true;
+  const codeTxt = newAdminCode();
+  try {
+    await store.saveGroup({ ...cfg, adminHash: await sha256hex(normAdminCode(codeTxt)) });
+    freshAdminCode = codeTxt; cfg = { ...cfg, adminHash: await sha256hex(normAdminCode(codeTxt)) }; renderAdminCode();
+  } catch (err) { st.className = "status err"; st.textContent = `Impossible de créer le code : ${explain(err)}`; console.error(err); }
+  finally { b.disabled = false; }
+});
+$("cfg-acode-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("cfg-acode").textContent); $("cfg-acode-copy").textContent = "Copié"; }
+  catch { const r = document.createRange(); r.selectNodeContents($("cfg-acode")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  setTimeout(() => { $("cfg-acode-copy").textContent = "Copier"; }, 1800);
+});
+
 function openConfig() {
   if (!isAdmin()) return;
-  renderAdmins(); renderLocks();
+  renderAdmins(); renderLocks(); renderAdminCode();
   $("cfg-name").value = cfg.name || ""; $("cfg-meet").value = cfg.meet || "";
   $("cfg-aller").value = cfg.aller || "08:00"; $("cfg-retour").value = cfg.retour || "17:45";
   $("cfg-km").value = cfg.km || ""; $("cfg-dest").value = cfg.dest || ""; $("cfg-route").value = cfg.route || "";
   $("cfg-status").textContent = ""; $("config-panel").hidden = false; $("cfg-meet").focus();
 }
 $("btn-config").addEventListener("click", openConfig);
-$("cfg-cancel").addEventListener("click", () => { $("config-panel").hidden = true; });
+$("cfg-cancel").addEventListener("click", () => { $("config-panel").hidden = true; freshAdminCode = null; });
 $("cfg-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const data = {
@@ -495,6 +531,7 @@ $("cfg-form").addEventListener("submit", async (e) => {
     km: Math.min(200, Math.max(0, Number($("cfg-km").value) || 0)),
     dest: $("cfg-dest").value.trim(), route: $("cfg-route").value.trim(), createdAt: cfg.createdAt || Date.now(),
     admins: [...new Set([store.uid, ...[...$("cfg-admins").querySelectorAll("input:checked")].map((c) => c.value)])].slice(0, 10),
+    ...(cfg.adminHash ? { adminHash: cfg.adminHash } : {}),
   };
   const st = $("cfg-status"); st.className = "status"; st.textContent = "Enregistrement…";
   try { await store.saveGroup(data); st.textContent = "Enregistré."; setTimeout(() => { $("config-panel").hidden = true; }, 700); }
@@ -534,13 +571,22 @@ function showWho() {
     const b = document.createElement("button"); b.type = "button"; b.className = "chip";
     const s = document.createElement("span"); s.textContent = riders[id].name || "Cycliste";
     b.append(avatar(riders[id].name), s);
-    if (lockedByOther(id)) {
+    if (lockedByOther(id) && isAdmin()) {
+      // Un administrateur peut reprendre un prénom verrouillé (le sien, après un changement de téléphone)
+      const l = document.createElement("span"); l.className = "lock"; l.textContent = "🔒"; b.append(l);
+      b.title = "Verrouillé sur un autre appareil : toucher deux fois pour le reprendre ici";
+      b.addEventListener("click", () => {
+        if (!b.dataset.confirm) { b.dataset.confirm = "1"; s.textContent = `Reprendre ${riders[id].name || "ce prénom"} ici ?`; setTimeout(() => { delete b.dataset.confirm; s.textContent = riders[id]?.name || "Cycliste"; }, 4000); return; }
+        claim(id, true);
+      });
+    } else if (lockedByOther(id)) {
       b.disabled = true; b.classList.add("locked"); b.title = "Prénom utilisé sur un autre appareil";
       const l = document.createElement("span"); l.className = "lock"; l.textContent = "🔒"; l.setAttribute("aria-label", "verrouillé"); b.append(l);
     } else b.addEventListener("click", () => claim(id));
     list.append(b);
   });
-  if (Object.keys(riders).some(lockedByOther)) {
+  $("who-admin").hidden = isAdmin() || !cfg.adminHash;
+  if (Object.keys(riders).some(lockedByOther) && !isAdmin()) {
     const h = document.createElement("p"); h.className = "hint who-hint";
     h.textContent = "🔒 Prénom utilisé sur un autre appareil. C'est le vôtre (nouveau téléphone) ? Demandez à un administrateur de le libérer dans « Réglages ».";
     list.append(h);
@@ -551,9 +597,9 @@ function showWho() {
 const lockedByOther = (id) => !!(riders[id]?.uid && store && riders[id].uid !== store.uid);
 
 /** Reprend une fiche existante sur cet appareil ; une fiche libre est d'abord verrouillée à son nom. */
-async function claim(id) {
+async function claim(id, force = false) {
   const st = $("who-status");
-  if (!riders[id].uid) {
+  if (!riders[id].uid || force) {
     st.className = "status"; st.textContent = "Un instant…";
     try { const r = riders[id]; await store.saveRider(id, { name: r.name || "Cycliste", days: r.days || {}, posts: r.posts || [], updatedAt: Date.now() }); }
     catch (err) { st.className = "status err"; st.textContent = `Impossible de prendre ce prénom : ${explain(err)}`; console.error(err); return; }
@@ -562,6 +608,21 @@ async function claim(id) {
   ls.set(`velotaf:me:${code}`, id); ls.set(`velotaf:name:${code}`, riders[id]?.name || "");
   enterMain(id);
 }
+
+$("who-admin").addEventListener("click", () => { $("admin-form").hidden = false; $("who-admin").hidden = true; $("admin-code").focus(); });
+$("admin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const st = $("admin-status"), btn = $("admin-form").querySelector("button");
+  const proof = normAdminCode($("admin-code").value);
+  if (!cfg.adminHash || (await sha256hex(proof)) !== cfg.adminHash) { st.className = "status err"; st.textContent = "Code administrateur incorrect."; return; }
+  st.className = "status"; st.textContent = "Vérification…"; btn.disabled = true;
+  try {
+    await store.claimAdmin(proof);
+    $("admin-code").value = ""; $("admin-form").hidden = true;
+    st.textContent = "Vous êtes administrateur sur cet appareil. Touchez deux fois votre prénom 🔒 pour le reprendre ici.";
+  } catch (err) { st.className = "status err"; st.textContent = `Refusé : ${explain(err)}`; console.error(err); }
+  finally { btn.disabled = false; }
+});
 
 let joining = false;
 $("who-form").addEventListener("submit", async (e) => {
@@ -628,7 +689,8 @@ async function createProtectedGroup(s, groupName, myName) {
   const now = Date.now();
   const base = { meet: "", aller: "08:00", retour: "17:45", km: 0, dest: "", route: "" };
   const keep = old ? Object.fromEntries(Object.keys(base).map((k) => [k, old[k] ?? base[k]])) : base;
-  await s.saveGroup({ ...keep, name: groupName, createdAt: now, admins: [s.uid] });
+  freshAdminCode = newAdminCode();
+  await s.saveGroup({ ...keep, name: groupName, createdAt: now, admins: [s.uid], adminHash: await sha256hex(normAdminCode(freshAdminCode)) });
 
   let meIdNew = null;
   for (const [id, r] of Object.entries(oldRiders)) {

@@ -10,6 +10,7 @@
 //   onGroup(cb)                -> fonction de désabonnement ; cb(objet | null)
 //   onRiders(cb)               -> fonction de désabonnement ; cb({ id: objet })
 //   getRiders()                -> Promise<{ id: objet }>
+//   claimAdmin(proof)          -> Promise ; devient administrateur grâce au code administrateur
 //   saveRider(id, data, opts)  -> Promise ; opts.owner : appareil propriétaire de la fiche
 //                                 (absent = cet appareil, null = fiche libre, sinon l'uid d'un autre appareil :
 //                                  réservé aux administrateurs). Seul le propriétaire peut modifier une fiche verrouillée.
@@ -32,6 +33,11 @@ export async function openStore(code, secret) {
 }
 
 // ---------- Chiffrement ----------
+export async function sha256hex(text) {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return Array.from(h, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 const enc = new TextEncoder(), dec = new TextDecoder();
 const hexBytes = (h) => new Uint8Array(h.match(/../g).map((x) => parseInt(x, 16)));
 const toB64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
@@ -57,7 +63,7 @@ async function encrypted(raw, secret) {
   const readGroup = async (g) => {
     if (!g) return null;
     if (typeof g.enc !== "string") return { ...g, _clear: true };
-    try { return { ...(await open(g.enc, "groupe")), admins: g.admins }; } catch { return null; }
+    try { return { ...(await open(g.enc, "groupe")), admins: g.admins, ...(g.adminHash ? { adminHash: g.adminHash } : {}) }; } catch { return null; }
   };
   const readRider = async (id, r) => {
     if (typeof r.enc !== "string") return { ...r, _clear: true };
@@ -70,13 +76,16 @@ async function encrypted(raw, secret) {
   };
   // Les notifications arrivent dans l'ordre, le déchiffrement est asynchrone : on ignore un résultat dépassé.
   const ordered = (read, cb) => { let n = 0; return (v) => { const mine = ++n; read(v).then((d) => { if (mine === n) cb(d); }); }; };
-  const strip = ({ _clear, uid, admins, ...rest }) => rest;
+  const strip = ({ _clear, uid, admins, adminHash, ...rest }) => rest;
 
   return {
     kind: raw.kind,
     uid: raw.uid,
     async getGroup() { return readGroup(await raw.getGroup()); },
-    async saveGroup(data) { return raw.saveGroup({ v: 1, enc: await seal(strip(data), "groupe"), admins: data.admins }); },
+    async saveGroup(data) {
+      return raw.saveGroup({ v: 1, enc: await seal(strip(data), "groupe"), admins: data.admins, ...(data.adminHash ? { adminHash: data.adminHash } : {}) });
+    },
+    claimAdmin: (proof) => raw.claimAdmin(proof),
     onGroup(cb, onErr) { return raw.onGroup(ordered(readGroup, cb), onErr); },
     onRiders(cb, onErr) { return raw.onRiders(ordered(readRiders, cb), onErr); },
     async getRiders() { return readRiders(await raw.getRiders()); },
@@ -112,7 +121,7 @@ function initFirebase() {
 
 async function firebaseStore(code) {
   const { fs, fsMod, uid } = await initFirebase();
-  const { doc, collection, getDoc, getDocs, setDoc, onSnapshot } = fsMod;
+  const { doc, collection, getDoc, getDocs, setDoc, updateDoc, arrayUnion, onSnapshot } = fsMod;
   const groupRef = doc(fs, "groups", code);
   const ridersRef = collection(fs, "groups", code, "riders");
 
@@ -134,6 +143,12 @@ async function firebaseStore(code) {
       const { uid: _drop, ...rest } = data;
       const owner = "owner" in opts ? opts.owner : uid;
       return setDoc(doc(ridersRef, id), owner ? { ...rest, uid: owner } : rest);
+    },
+    // La preuve est déposée dans un document illisible par les appareils ; les règles vérifient
+    // qu'elle correspond à l'empreinte adminHash du groupe avant d'accepter l'ajout aux administrateurs.
+    async claimAdmin(proof) {
+      await setDoc(doc(fs, "groups", code, "claims", uid), { proof });
+      await updateDoc(groupRef, { admins: arrayUnion(uid) });
     },
   };
 }
@@ -163,6 +178,13 @@ function localStore(code) {
     onGroup(cb) { groupCbs.add(cb); queueMicrotask(() => cb(read().group)); return () => groupCbs.delete(cb); },
     onRiders(cb) { riderCbs.add(cb); queueMicrotask(() => cb({ ...read().riders })); return () => riderCbs.delete(cb); },
     async getRiders() { return { ...read().riders }; },
+    async claimAdmin(proof) {
+      const v = read();
+      if (!v.group || !v.group.adminHash || (await sha256hex(proof)) !== v.group.adminHash)
+        throw Object.assign(new Error("code administrateur refusé"), { code: "permission-denied" });
+      if (!v.group.admins.includes(uid)) v.group.admins = [...v.group.admins, uid];
+      write(v);
+    },
     async saveRider(id, data, opts = {}) {
       const { uid: _drop, ...rest } = data;
       const owner = "owner" in opts ? opts.owner : uid;

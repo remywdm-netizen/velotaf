@@ -136,3 +136,7 @@ Pour ne garder qu'un groupe, la console Firebase permet de supprimer à la main 
   (les règles Firebase le vérifient). Sur un autre appareil, le prénom apparaît avec un cadenas 🔒.
 - Si quelqu'un change de téléphone (ou vide son navigateur), un administrateur ouvre **Réglages → Prénoms
   verrouillés → Libérer** ; la personne rouvre le lien d'invitation et reprend son prénom, avec ses trajets.
+- **Code administrateur** : créé avec le groupe (et remplaçable dans Réglages), il n'est affiché qu'une fois.
+  Sur un nouveau téléphone, l'administrateur ouvre le lien d'invitation, touche « Administrateur sur un nouvel
+  appareil ? », saisit le code, puis touche deux fois son prénom 🔒 pour le reprendre. Firebase ne garde que
+  l'empreinte SHA-256 du code ; les règles vérifient la preuve côté serveur.

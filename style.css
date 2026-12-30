@@ -217,3 +217,6 @@ footer a { color: inherit; }
 .group-medals .km { min-width: 64px; text-align: right; font-size: .85rem; }
 .standalone-help { display: grid; gap: 10px; margin-top: 12px; }
 .standalone-help p { margin: 0; }
+.help ol, .help ul { margin: 0; padding-left: 1.3em; display: grid; gap: 8px; }
+.help h1 { margin: 0; font-family: "Barlow Condensed", sans-serif; font-size: 1.8rem; }
+.help p { margin: 0; }

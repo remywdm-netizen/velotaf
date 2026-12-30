@@ -13,8 +13,8 @@
 <meta name="theme-color" content="#1f6f5c">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="fonts/fonts.css?v=11">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="fonts/fonts.css?v=12">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <div class="wrap">
@@ -49,6 +49,11 @@
       <button class="primary" type="submit">Entrer</button>
       <span class="status" id="lock-status"></span>
     </form>
+    <div class="card standalone-help" id="lock-standalone" hidden>
+      <p><strong>Vous ouvrez l'icône de l'écran d'accueil ?</strong> Elle a sa propre mémoire, séparée de Safari : il faut la relier une fois.
+        Dans Safari, ouvrez le planning et touchez « Mon lien perso », puis revenez ici.</p>
+      <button class="primary" type="button" id="btn-paste">Coller mon lien</button>
+    </div>
     <button class="linkbtn" type="button" id="go-create">Vous êtes l'organisateur et le groupe n'existe pas encore ? Créez-le</button>
   </section>
 
@@ -274,11 +279,11 @@
     <div><span class="label">Administrateur sur cet appareil</span> <strong id="di-admin"></strong></div>
     <div><span class="label">Identifiant de cet appareil</span> <code class="mono" id="di-uid"></code> <button class="ghost small" type="button" data-copy="di-uid">Copier</button></div>
     <div><span class="label">Document du groupe dans Firebase</span> <code class="mono" id="di-group"></code> <button class="ghost small" type="button" data-copy="di-group">Copier</button></div>
-    <div class="hint">Version 11</div>
+    <div class="hint">Version 12</div>
   </div>
 </footer>
 </div>
-<script src="demarrage.js?v=11"></script>
-<script type="module" src="app.js?v=11"></script>
+<script src="demarrage.js?v=12"></script>
+<script type="module" src="app.js?v=12"></script>
 </body>
 </html>

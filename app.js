@@ -1,5 +1,5 @@
-import { openStore, isConfigured, sha256hex } from "./store.js?v=11";
-import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js?v=11";
+import { openStore, isConfigured, sha256hex } from "./store.js?v=12";
+import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js?v=12";
 
 const $ = (id) => document.getElementById(id);
 const DAYS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
@@ -831,6 +831,18 @@ $("lock-form").addEventListener("submit", async (e) => {
     boot();
   } catch (err) { st.className = "status err"; st.textContent = `Vérification impossible : ${explain(err)}`; console.error(err); }
   finally { btn.disabled = false; }
+});
+// Icône de l'écran d'accueil (iPhone) : aide et collage du lien personnel en un toucher
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+$("lock-standalone").hidden = !standalone;
+$("btn-paste").addEventListener("click", async () => {
+  const st = $("lock-status");
+  let txt = "";
+  try { txt = (await navigator.clipboard.readText()).trim(); }
+  catch { st.className = "status err"; st.textContent = "Collage refusé : touchez le champ ci-dessus, puis « Coller »."; $("lock-pass").focus(); return; }
+  const h = txt.replace(/^[^#]*/, ""), link = parseLink(h);
+  if (!link || !KEY_RE.test(link.key)) { st.className = "status err"; st.textContent = "Le presse-papiers ne contient pas de lien Vélotaf. Dans Safari, touchez « Mon lien perso », puis revenez."; return; }
+  st.textContent = ""; history.replaceState(null, "", location.pathname + h); boot();
 });
 $("go-create").addEventListener("click", () => { show("view-home"); $("create-name").focus(); });
 $("go-lock").addEventListener("click", () => { show("view-lock"); $("lock-pass").focus(); });

@@ -82,7 +82,7 @@ python3 -m http.server 8000
 - Le site n'appelle que deux services Google : la connexion anonyme et la base Firestore.
   Les polices et le SDK Firebase sont hébergés sur le site lui-même : aucune requête vers Google Fonts ou gstatic.
 - Aucune statistique de visite, aucun traceur. La page demande à ne pas être indexée par les moteurs
-  de recherche et n'envoie pas d'adresse d'origine (« referrer ») aux autres sites.
+  de recherche et ne transmet aux autres sites que son adresse, jamais le lien d'invitation.
 - Le dépôt GitHub ne contient aucune donnée du groupe.
 
 ### Accès au groupe

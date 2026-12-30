@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Politique de sécurité : tout vient de ce site ; seules la base Firestore et la connexion anonyme Firebase sont contactées. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src 'none'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer">
+<!-- Seule l'adresse du site (sans le lien d'invitation) est transmise : Google en a besoin si la clé d'API est restreinte au site. -->
+<meta name="referrer" content="strict-origin">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <title>Vélotaf</title>
 <meta name="description" content="Organisez votre groupe de vélotaf : qui roule demain, retards et kilomètres du mois.">

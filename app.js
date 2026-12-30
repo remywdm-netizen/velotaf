@@ -1,5 +1,5 @@
-import { openStore, isConfigured, sha256hex } from "./store.js";
-import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js";
+import { openStore, isConfigured, sha256hex } from "./store.js?v=8";
+import { KEY_SALT, KEY_ITERATIONS, MIN_PASS_LENGTH, LEGACY_GROUP_CODE } from "./groupe.js?v=8";
 
 const $ = (id) => document.getElementById(id);
 const DAYS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
